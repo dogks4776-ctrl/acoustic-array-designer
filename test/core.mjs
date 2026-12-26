@@ -8,6 +8,8 @@ import { buildArray, buildCoupon, buildPosts, toSTL, labelSpots, tieSpots } from
 import { planSplit, pinSpots, splitSolid, buildPins } from '../src/split.js';
 import { baseSpec } from '../src/spec.js';
 import { zip } from '../src/zip.js';
+import { groupOf } from '../src/groups.js';
+import { pdf } from '../src/pdf.js';
 import { buildStepShape, stepBlob } from '../src/step.js';
 
 fs.mkdirSync('dist', { recursive: true });
@@ -93,6 +95,7 @@ for (const layout of ['rings', 'fibonacci', 'hex']) for (const split of [2, 4]) 
   assert.equal(list.length, split);
   assert.ok(list.every((q) => q.solid.status() === 'NoError' && q.solid.volume() > 100));
   assert.ok(pieces.every((n) => n === 1), 'detached piece ' + pieces);
+  assert.equal(plan.crossed.length, 0, 'split plane crosses holes');
   // ピン穴で減る体積は穴の円柱分とほぼ同じ(スピーカー穴と重ならない)
   const lost = solid.volume() - sum, expect = pins.pins.length * Math.PI * 1.6 ** 2 * 10;
   assert.ok(Math.abs(lost - expect) <= expect * 0.03 + 1, `pin volume ${lost} ${expect}`);
@@ -105,4 +108,24 @@ for (const layout of ['rings', 'fibonacci', 'hex']) for (const split of [2, 4]) 
   assert.equal(buildPins(M, 4).decompose().length, 4);
   fs.writeFileSync('dist/t.zip', Buffer.from(await zip([{ name: 'a.stl', data: toSTL(buildPins(M, 2)) }, { name: 'b.txt', data: new TextEncoder().encode('x') }]).arrayBuffer()));
 }
+// 分割の面はどの穴も通らない。分割しないときは中央に穴がある
+for (const layout of ['rings', 'fibonacci', 'hex']) for (const split of [2, 4]) for (const Di of [40, 80, 120, 200]) for (const count of [1, 7, 60, 143, 600]) {
+  const p = sanitize({ ...DEFAULTS, layout, split, Di, depth: Di / 2, count });
+  p.count = Math.min(p.count, Math.max(1, maxCount(p)));
+  const dirs = place(p);
+  assert.ok(check(p, dirs).ok, `${layout} ${split} ${Di} ${count} ${check(p, dirs).errors}`);
+  assert.equal(dirs.length, p.count);
+  assert.equal(planSplit(p, dirs).crossed.length, 0);
+}
+assert.ok(place(sanitize(DEFAULTS))[0][2] === -1);
+// 色分け: 全部の穴にグループが付き、空のグループがない
+for (const groupMode of ['height', 'azimuth', 'number']) for (const layout of ['rings', 'fibonacci', 'hex']) for (const groups of [2, 4, 8]) {
+  const p = sanitize({ ...DEFAULTS, layout, groupMode, groups }), dirs = place(p), list = groupOf(p, dirs);
+  assert.equal(list.length, dirs.length);
+  assert.ok(list.every((g) => g >= 0 && g < groups));
+  if (groupMode !== 'height' || layout !== 'rings') assert.equal(new Set(list).size, groups, `${groupMode} ${layout} ${groups}`);
+}
+{ const bytes = Buffer.from(await pdf([{ jpeg: new Uint8Array([1, 2, 3]), w: 1, h: 1 }]).arrayBuffer()).toString('latin1');
+  const xref = Number(bytes.match(/startxref\n(\d+)/)[1]);
+  assert.ok(bytes.startsWith('%PDF') && bytes.slice(xref, xref + 4) === 'xref'); }
 console.log('ALL OK');

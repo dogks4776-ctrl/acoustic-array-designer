@@ -19,7 +19,9 @@ export function createViewer(canvas) {
   const parts = new THREE.Group(); // 分割表示
   const extra = new THREE.Group(); // 組立表示(2枚目と支柱)
   const dims = new THREE.Group(); // 寸法線
-  scene.add(mesh, marks, parts, extra, dims);
+  const groups = new THREE.Group(); // 色分けの円板
+  const hl = new THREE.Group(); // 選んでいる項目の強調
+  scene.add(mesh, marks, parts, extra, dims, groups, hl);
   const ghost = material.clone(); ghost.color.set(0xb9a48f);
   const postMat = material.clone(); postMat.color.set(0x6d7480);
   const toGeometry = (solid) => {
@@ -35,6 +37,15 @@ export function createViewer(canvas) {
     group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); });
     group.clear();
   };
+  function disc(text, color) {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const x = c.getContext('2d');
+    x.fillStyle = color; x.beginPath(); x.arc(64, 64, 64, 0, 7); x.fill();
+    x.fillStyle = '#fff'; x.font = 'bold 76px system-ui,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+    x.fillText(text, 64, 69);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }
   function label(text, at, size) {
     const c = document.createElement('canvas'), x = c.getContext('2d');
     x.font = 'bold 40px system-ui,sans-serif';
@@ -125,6 +136,54 @@ export function createViewer(canvas) {
       render();
     },
     showMarks(v) { marks.visible = v; render(); },
+    // 穴の内側の口に、グループの色と記号の円板を置く。list: [{u, g}]
+    setGroups(list, rad, dist, styles) {
+      empty(groups);
+      const mats = styles.map(({ name, color }) => new THREE.MeshBasicMaterial({ map: disc(name, color), transparent: true, side: THREE.DoubleSide }));
+      const geo = new THREE.CircleGeometry(rad, 24);
+      for (const { u, g, shift } of list) {
+        const m = new THREE.Mesh(geo, mats[g]);
+        const dir = new THREE.Vector3(...u);
+        m.position.copy(dir).multiplyScalar(dist);
+        if (shift) m.position.add(new THREE.Vector3(...shift));
+        // 文字の上がふち側を向くようにする
+        const n = dir.clone().negate();
+        let up = new THREE.Vector3(0, 0, 1).addScaledVector(n, -n.z);
+        if (up.lengthSq() < 1e-8) up.set(0, 1, 0);
+        up.normalize();
+        m.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(up.clone().cross(n), up, n));
+        groups.add(m);
+      }
+      render();
+    },
+    // 選んでいる寸法を太い線・輪・面で強調する
+    highlight({ lines = [], rings = [], planes = [] } = {}, thick = 0.8) {
+      empty(hl);
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffb000, depthTest: false, transparent: true, opacity: 0.95 });
+      const add = (m) => { m.renderOrder = 9; hl.add(m); };
+      for (const [from, to] of lines) {
+        const a = new THREE.Vector3(...from), b = new THREE.Vector3(...to), d = b.clone().sub(a);
+        const rod = new THREE.Mesh(new THREE.CylinderGeometry(thick, thick, d.length(), 10), mat);
+        rod.position.copy(a).addScaledVector(d, 0.5);
+        rod.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), d.normalize());
+        add(rod);
+        for (const p of [a, b]) { const ball = new THREE.Mesh(new THREE.SphereGeometry(thick * 2, 12, 8), mat); ball.position.copy(p); add(ball); }
+      }
+      for (const { at, normal, r } of rings) {
+        const m = new THREE.Mesh(new THREE.TorusGeometry(r, thick * 0.6, 6, 32), mat);
+        m.position.set(...at);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...normal).normalize());
+        add(m);
+      }
+      for (const { normal, size, z } of planes) {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(size, size), new THREE.MeshBasicMaterial({ color: 0xffb000, transparent: true, opacity: 0.25, side: THREE.DoubleSide, depthWrite: false }));
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(...normal));
+        m.position.set(0, 0, z);
+        add(m);
+      }
+      render();
+    },
+    showGroups(v) { groups.visible = v; render(); },
     frame(r, cz, kind = 'iso') {
       radius = r; center.set(0, 0, cz);
       const dir = { iso: [0.55, -1, 0.95], top: [0, -0.001, 1], side: [0, -1, 0.001] }[kind];

@@ -7,12 +7,15 @@ import { planSplit, pinSpots, splitSolid, buildPins } from './split.js';
 import { lugSpec } from './spec.js';
 import { zip } from './zip.js';
 import { createViewer } from './viewer.js';
+import { groupOf, GROUP_COLORS, groupName } from './groups.js';
+import { drawingPDF } from './drawing.js';
+import { HELP, highlightOf } from './help.js';
 
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist/replicad_single.wasm';
 const KEY = 'acoustic-array-designer:v1';
 const $ = (id) => document.getElementById(id);
 const form = $('form');
-let p = { ...DEFAULTS }, state, preview, M, viewer, timer, worker, busy = false;
+let p = { ...DEFAULTS }, state, preview, M, viewer, timer, worker, busy = false, tab = 1, focused = null;
 
 function load() { try { return sanitize(JSON.parse(localStorage.getItem(KEY))); } catch { return { ...DEFAULTS }; } }
 function store() { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* 保存できない環境では無視 */ } }
@@ -35,6 +38,7 @@ function toggles() {
   for (const e of document.querySelectorAll('.stepOnly')) e.hidden = p.hole !== 'step';
   for (const e of document.querySelectorAll('.postOnly')) e.hidden = !p.posts;
   for (const e of document.querySelectorAll('.splitOnly')) e.hidden = p.split === 1;
+  for (const e of document.querySelectorAll('.groupOnly')) e.hidden = p.groupMode === 'none';
 }
 
 function download(data, name, type = 'model/stl') {
@@ -50,6 +54,73 @@ function setButtons() {
   $('stl').disabled = !state.result.ok || busy;
   $('step').disabled = !state.result.ok || busy;
   $('csv').disabled = !state.dirs.length;
+  $('pdf').disabled = !state.result.ok || busy;
+}
+
+// 手順タブ
+function showTab(n) {
+  tab = n;
+  for (const b of $('tabs').children) b.setAttribute('aria-selected', String(Number(b.dataset.tab) === n));
+  for (const e of document.querySelectorAll('.panel')) e.hidden = Number(e.dataset.panel) !== n;
+  $('prev').hidden = n === 1;
+  $('next').hidden = n === 4;
+  $('next').textContent = `次へ: ${['', '②穴', '③分割・配線', '④出力'][n] ?? ''}`;
+  explain(null);
+}
+
+// 選んでいる欄の説明と3D上の強調
+function explain(name) {
+  focused = HELP[name] ? name : null;
+  $('help').textContent = focused ? HELP[focused] : '欄を選ぶと、ここに説明が出て、3D上の場所が黄色になります。';
+  highlight();
+}
+function highlight() {
+  if (!viewer || !state) return;
+  // 分割表示では部品がずれるので、切る面以外の強調は出さない
+  const apart = p.split > 1 && !['split', 'pins'].includes(focused);
+  const off = !focused || apart || $('cut').checked || $('assembly').checked;
+  viewer.highlight(off ? {} : highlightOf(focused, p, state.dirs, state.result), Math.max(0.35, state.g.Ro * 0.008));
+}
+
+// 色分けの表示と凡例
+function paintGroups() {
+  const { g, dirs, plan } = state, list = groupOf(p, dirs);
+  // 分割表示では、部品と同じだけ円板もずらす
+  const apart = !$('cut').checked && !$('assembly').checked && p.split > 1;
+  const shift = (u) => apart ? plan.planes.reduce((t, { n, off }) => {
+    const side = Math.sign(n[0] * u[0] * g.Ri + n[1] * u[1] * g.Ri - off) * 6;
+    return t.map((v, k) => v + n[k] * side);
+  }, [0, 0, 0]) : undefined;
+  viewer.setGroups(list ? dirs.map((u, i) => ({ u, g: list[i], shift: shift(u) })) : [], g.a * 0.82, g.Ri - 0.4,
+    GROUP_COLORS.map((color, i) => ({ color, name: groupName(i) })));
+  const count = [];
+  for (const i of list ?? []) count[i] = (count[i] ?? 0) + 1;
+  $('legend').replaceChildren(...count.map((n, i) => {
+    const li = document.createElement('li');
+    li.append(Object.assign(document.createElement('i'), { textContent: groupName(i) }), `${n}個`);
+    li.firstChild.style.background = GROUP_COLORS[i];
+    return li;
+  }));
+}
+
+// 問題をボタン1つで直す
+function fixList() {
+  const { g, dirs, result } = state, out = [];
+  const add = (text, change) => out.push({ text, change });
+  if (g.phiMax < 0) add('深さを半球にする', { depth: p.Di / 2 });
+  else {
+    const max = maxCount(p, g);
+    if (max && (p.count > max || (result.bad.size && p.count !== max))) add(`穴数を最大の${max}個にする`, { count: max });
+  }
+  if (p.hole === 'step') {
+    if (p.thick - p.pocket < 0.8 - 1e-9) add(`厚さを${p.pocket + 2} mmにする`, { thick: p.pocket + 2 });
+    if (p.wire > p.d + p.clearance - 0.8 + 1e-9) { const w = Math.floor((p.d + p.clearance - 1.5) * 2) / 2; add(`端子用の穴径を${w} mmにする`, { wire: w }); }
+  }
+  $('fixes').replaceChildren(...out.map(({ text, change }) => {
+    const b = Object.assign(document.createElement('button'), { type: 'button', textContent: `直す: ${text}` });
+    b.addEventListener('click', () => apply(sanitize({ ...p, ...change }), 'depth' in change));
+    return b;
+  }));
 }
 
 const invalidStep = () => p.hole === 'step' && (p.thick - p.pocket < 0.8 - 1e-9 || p.wire > p.d + p.clearance - 0.8 + 1e-9);
@@ -72,6 +143,8 @@ function section() {
     list.forEach((x) => x.solid.delete());
   } else viewer.setSolid(preview);
   viewer.showMarks(!on);
+  paintGroups();
+  viewer.showGroups(!on);
   const l = lugSpec(p, g);
   viewer.setAssembly(assembly, g.zRim + p.gap / 2, p.posts ? l.azimuths.map((az) => ({
     x: l.rHole * Math.cos(az * Math.PI / 180), y: l.rHole * Math.sin(az * Math.PI / 180), z0: g.zRim, z1: g.zRim + p.gap })) : []);
@@ -81,6 +154,7 @@ function section() {
     { from: [0, 0, g.zRim], to: [0, 0, -g.Ri], text: `深さ ${g.H}` },
     { from: [rimIn, 0, g.zRim], to: [rimOut, 0, g.zRim], text: `厚さ ${p.thick}` },
   ] : [], g.Ro * 0.085);
+  highlight();
 }
 
 function sizeOf(solid) {
@@ -141,6 +215,7 @@ function update(reframe = false) {
   say(result.ok ? '干渉なし' : '要修正', result.ok ? 'ok' : 'ng');
   $('messages').replaceChildren(...[...result.errors.map((t) => ['err', t]), ...[...result.warnings, ...notes].map((t) => ['', t])]
     .map(([c, t]) => Object.assign(document.createElement('li'), { className: c, textContent: t })));
+  fixList();
   setButtons();
   store();
 }
@@ -216,11 +291,28 @@ function loadSlots() {
   renderSlots();
 }
 
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  $('theme').textContent = theme === 'dark' ? '明るくする' : '暗くする';
+}
+function initialTheme() {
+  try { const t = localStorage.getItem(`${KEY}:theme`); if (t === 'dark' || t === 'light') return t; } catch { /* 無視 */ }
+  return matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
 async function main() {
+  setTheme(initialTheme());
   M = await Module({ wasmBinary: manifoldWasm });
   M.setup();
   viewer = createViewer($('view'));
   apply(load(), true);
+  showTab(1);
+  for (const b of $('tabs').children) b.addEventListener('click', () => showTab(Number(b.dataset.tab)));
+  $('prev').addEventListener('click', () => { showTab(tab - 1); $('form').scrollTop = 0; });
+  $('next').addEventListener('click', () => { showTab(tab + 1); $('form').scrollTop = 0; });
+  form.addEventListener('focusin', (e) => { if (e.target.name) explain(e.target.name); });
+  // iPadのSafariはチェック欄にフォーカスが移らないので、操作でも説明を出す
+  form.addEventListener('change', (e) => { if (e.target.name) explain(e.target.name); });
 
   const onEdit = () => {
     clearTimeout(timer);
@@ -237,6 +329,11 @@ async function main() {
   $('cutPos').addEventListener('input', section);
   $('dims').addEventListener('change', section);
   $('assembly').addEventListener('change', () => { section(); frame('iso'); });
+  $('theme').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    try { localStorage.setItem(`${KEY}:theme`, next); } catch { /* 保存できない環境では無視 */ }
+  });
   for (const k of ['side', 'top', 'iso']) $(k).addEventListener('click', () => frame(k));
   $('slotSave').addEventListener('click', () => {
     const name = $('slotName').value.trim() || `案${slots.length + 1}`;
@@ -255,7 +352,7 @@ async function main() {
       if (!data || typeof data !== 'object' || !('Di' in data)) throw new Error('設定ファイルではありません');
       apply(sanitize(data), true);
     } catch (err) {
-      $('status').textContent = `読み込めません: ${err.message}`; $('status').className = 'ng';
+      say(`読み込めません: ${err.message}`, 'ng');
     }
     e.target.value = '';
   });
@@ -265,15 +362,20 @@ async function main() {
     const s = buildCoupon(M, p); say(`保存しました: ${save(toSTL(s), 'fit-test-coupon.stl')}`, 'ok'); s.delete();
   });
   $('postsBtn').addEventListener('click', () => { const s = buildPosts(M, p); say(`保存しました: ${save(toSTL(s), `posts_${p.gap}mm_x4.stl`)}`, 'ok'); s.delete(); });
+  $('pdf').addEventListener('click', () => busyRun('図面を作成中…', async () => {
+    const info = [['最小の壁(内側)', $('minWall').textContent], ['外径 / 高さ', $('size').textContent], ['体積', $('volume').textContent], ['重さ(PLA・中まで詰めた場合)', $('weight').textContent], ['必要な造形サイズ', $('bed').textContent]];
+    return save(await drawingPDF(M, p, state.dirs, info), `${fileBase()}_drawing.pdf`);
+  }));
   $('csv').addEventListener('click', () => {
     const { g, dirs } = state;
+    const groups = groupOf(p, dirs);
     const spots = p.numbers ? labelSpots(p, g, dirs) : [];
     const rows = dirs.map((u, i) => [i + 1,
       (Math.acos(Math.min(1, -u[2])) * 180 / Math.PI).toFixed(2),
       ((Math.atan2(u[1], u[0]) * 180 / Math.PI + 360) % 360).toFixed(2),
       ...u.map((c) => (c * g.Ri).toFixed(3)),
-      p.numbers ? (spots[i] ? '有' : '無') : '無']);
-    const head = ['番号', '底からの角度(度)', '方位角(度)', 'X_内面(mm)', 'Y_内面(mm)', 'Z_内面(mm)', '刻印'];
+      p.numbers ? (spots[i] ? '有' : '無') : '無', groups ? groupName(groups[i]) : '']);
+    const head = ['番号', '底からの角度(度)', '方位角(度)', 'X_内面(mm)', 'Y_内面(mm)', 'Z_内面(mm)', '刻印', 'グループ'];
     say(`保存しました: ${save('\ufeff' + [head, ...rows].map((r) => r.join(',')).join('\r\n'), `${fileBase()}.csv`, 'text/csv')}`, 'ok');
   });
   $('step').addEventListener('click', () => busyRun('STEPを準備中…', () => new Promise((resolve, reject) => {

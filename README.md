@@ -4,6 +4,9 @@
 
 公開URL: https://dogks4776-ctrl.github.io/acoustic-array-designer/
 
+## 使い方
+①形 → ②穴 → ③分割・配線 → ④出力 の順にタブを進みます。④からSTL・STEP・図面PDF・CSVを保存できます。色分けは表示と対応表だけのもので、駆動制御はしません。
+
 ## ファイル
 - `index.html` — 完成品(これ1つで動きます。STEP出力の初回だけネット接続が必要)
 - `src/` — ソース
