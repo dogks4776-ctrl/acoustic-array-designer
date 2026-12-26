@@ -1,0 +1,209 @@
+// manifold による立体生成(プレビューとSTL)
+import { derive } from './layout.js';
+import { holeSpans, baseSpec, lugSpec, NUM } from './spec.js';
+
+const DEG = 180 / Math.PI;
+
+function makeKit(M) {
+  const trash = [];
+  const keep = (m) => (trash.push(m), m);
+  return {
+    keep,
+    free(except) { for (const m of trash) if (m !== except) m.delete(); },
+    // 中心軸が u 方向、原点からの距離 from〜to の円柱
+    axial(u, r, from, to, seg) {
+      const c = keep(M.Manifold.cylinder(to - from, r, r, seg));
+      const t = keep(c.translate([0, 0, from]));
+      const phi = Math.acos(Math.max(-1, Math.min(1, -u[2])));
+      const ry = keep(t.rotate([0, 180 - phi * DEG, 0]));
+      return keep(ry.rotate([0, 0, Math.atan2(u[1], u[0]) * DEG]));
+    },
+    cyl(r, z0, z1, seg, x = 0, y = 0) {
+      const c = keep(M.Manifold.cylinder(z1 - z0, r, r, seg));
+      return keep(c.translate([x, y, z0]));
+    },
+    box(sx, sy, sz, center) {
+      const c = keep(M.Manifold.cube([sx, sy, sz], true));
+      return keep(c.translate(center));
+    },
+  };
+}
+
+// 7セグメントの数字。[中心x, 中心y, 幅, 高さ] の並びを返す
+const SEG = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abfgcd'];
+export function textStrokes(text) {
+  const { h, w, pitch, stroke: s } = NUM;
+  const bars = {
+    a: [0, h / 2, w, s], g: [0, 0, w, s], d: [0, -h / 2, w, s],
+    f: [-w / 2, h / 4, s, h / 2], b: [w / 2, h / 4, s, h / 2],
+    e: [-w / 2, -h / 4, s, h / 2], c: [w / 2, -h / 4, s, h / 2],
+  };
+  const chars = [...text];
+  const out = [];
+  chars.forEach((ch, i) => {
+    const x = (i - (chars.length - 1) / 2) * pitch;
+    if (ch === '.') out.push([x, -h / 2, s * 1.4, s * 1.4]);
+    else for (const k of SEG[+ch]) { const [bx, by, bw, bh] = bars[k]; out.push([x + bx, by, bw, bh]); }
+  });
+  return out;
+}
+
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit = (a) => { const l = Math.hypot(...a); return a.map((v) => v / l); };
+
+// 各穴の番号を外面のどこに彫るかを決める。置けない番号は null
+export function labelSpots(p, g, dirs) {
+  const outerR = (p.hole === 'step' ? p.wire / 2 : g.a);
+  const holeAng = Math.asin(outerR / g.Ro);
+  const zMaxOk = g.zRim - 0.8;
+  const taken = [];
+  return dirs.map((u, i) => {
+    const half = [((String(i + 1).length - 1) * NUM.pitch + NUM.w) / 2 + 0.3, NUM.h / 2 + 0.3];
+    const rad = Math.hypot(half[0], half[1]) / g.Ro;
+    // 文字の「上」はふち側
+    let up = [-u[2] * u[0], -u[2] * u[1], 1 - u[2] * u[2]].map((v, k) => (k < 2 ? u[2] * -u[k] : v));
+    if (Math.hypot(...up) < 1e-6) up = [0, 1, 0];
+    up = unit(up);
+    const right = unit(cross(up, u));
+    const off = holeAng + half[1] / g.Ro + 0.3 / g.Ro;
+    for (const turn of [180, 0, 90, 270, 135, 225, 45, 315]) {
+      const t = turn / DEG;
+      const side = up.map((v, k) => v * Math.cos(t) + right[k] * Math.sin(t));
+      const extra = Math.abs(Math.sin(t)) * (half[0] - half[1]) / g.Ro;
+      const c = unit(u.map((v, k) => v * Math.cos(off + extra) + side[k] * Math.sin(off + extra)));
+      // 文字の中心cでの接平面に長方形を置き、全穴の円との距離で判定
+      const k0 = up[0] * c[0] + up[1] * c[1] + up[2] * c[2];
+      const y0 = unit(up.map((v, k) => v - k0 * c[k]));
+      const x0 = cross(y0, c);
+      const clear = dirs.every((v) => {
+        const d = v[0] * c[0] + v[1] * c[1] + v[2] * c[2];
+        if (d < 0.8) return true;
+        const x = (v[0] * x0[0] + v[1] * x0[1] + v[2] * x0[2]) / d * g.Ro;
+        const y = (v[0] * y0[0] + v[1] * y0[1] + v[2] * y0[2]) / d * g.Ro;
+        return Math.hypot(Math.max(0, Math.abs(x) - half[0]), Math.max(0, Math.abs(y) - half[1])) >= outerR;
+      });
+      const inRim = c[2] * g.Ro + rad * g.Ro <= zMaxOk;
+      const free = taken.every((o) => Math.acos(Math.min(1, o.c[0] * c[0] + o.c[1] * c[1] + o.c[2] * c[2])) >= o.rad + rad * 0.85);
+      if (clear && inRim && free) {
+        const spot = { c, up, right, rad, text: String(i + 1) };
+        taken.push(spot);
+        return spot;
+      }
+    }
+    return null;
+  });
+}
+
+function engraving(M, kit, g, spots) {
+  const parts = [];
+  for (const s of spots) {
+    if (!s) continue;
+    const n = s.c;
+    // 接平面上の正規直交基底
+    const dotUp = s.up[0] * n[0] + s.up[1] * n[1] + s.up[2] * n[2];
+    const y = unit(s.up.map((v, k) => v - dotUp * n[k]));
+    const x = cross(y, n);
+    const o = n.map((v) => v * g.Ro);
+    const mat = [...x, 0, ...y, 0, ...n, 0, ...o, 1];
+    for (const [cx, cy, w, h] of textStrokes(s.text)) {
+      const b = kit.box(w, h, NUM.depth * 2, [cx, cy, 0]);
+      parts.push(kit.keep(b.transform(mat)));
+    }
+  }
+  return parts;
+}
+
+export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = false } = {}) {
+  const g = derive(p);
+  const kit = makeKit(M);
+  const outer = kit.keep(M.Manifold.sphere(g.Ro, sphereSeg));
+  const inner = kit.keep(M.Manifold.sphere(g.Ri, sphereSeg));
+  const hollow = kit.keep(outer.subtract(inner));
+  let body = kit.keep(hollow.trimByPlane([0, 0, -1], -g.zRim));
+
+  if (p.base) {
+    const b = baseSpec(p, g);
+    const tube = kit.keep(kit.cyl(b.rb, b.z0, b.top, sphereSeg).subtract(kit.cyl(b.rb - b.tube, b.z0 - 1, b.top + 1, sphereSeg)));
+    const flange = kit.keep(kit.cyl(b.rb + b.flange, b.z0, b.z0 + b.flangeH, sphereSeg).subtract(kit.cyl(b.rb - b.tube, b.z0 - 1, b.z0 + b.flangeH + 1, sphereSeg)));
+    const cutter = kit.keep(M.Manifold.sphere(g.Ro - 1, sphereSeg));
+    const stand = kit.keep(kit.keep(tube.add(flange)).subtract(cutter));
+    body = kit.keep(body.add(stand));
+  }
+  if (p.posts) {
+    const l = lugSpec(p, g);
+    for (const az of l.azimuths) {
+      const bar = kit.box(l.r1 - l.r0, l.width, l.h, [(l.r0 + l.r1) / 2, 0, l.zb + l.h / 2]);
+      const bored = kit.keep(bar.subtract(kit.cyl(l.hole / 2, l.zb - 1, g.zRim + 1, 32, l.rHole, 0)));
+      const lug = kit.keep(kit.keep(bored.rotate([0, 0, az])).subtract(inner));
+      body = kit.keep(body.add(lug));
+    }
+  }
+  for (const group of holeSpans(p, g)) {
+    const tools = dirs.flatMap((u) => group.map((s) => kit.axial(u, s.r, s.from, s.to, seg)));
+    if (tools.length) body = kit.keep(body.subtract(kit.keep(M.Manifold.union(tools))));
+  }
+  let spots = [];
+  if (numbers && p.numbers && dirs.length) {
+    spots = labelSpots(p, g, dirs);
+    const parts = engraving(M, kit, g, spots);
+    if (parts.length) body = kit.keep(body.subtract(kit.keep(M.Manifold.union(parts))));
+  }
+  kit.free(body);
+  return { solid: body, spots };
+}
+
+// はめ合い試験片: 直径差を0.1 mm刻みで5種類並べた板
+export function couponSteps(p) {
+  const start = Math.max(0, Math.round((p.clearance - 0.2) * 10) / 10);
+  return [0, 1, 2, 3, 4].map((i) => Math.round((start + i * 0.1) * 10) / 10);
+}
+export function buildCoupon(M, p, seg = 96) {
+  const kit = makeKit(M);
+  const pitch = p.d + 6, W = pitch * 5 + 4, D = p.d + 14;
+  let body = kit.box(W, D, p.thick, [0, 0, p.thick / 2]);
+  couponSteps(p).forEach((c, i) => {
+    const x = (i - 2) * pitch, y = 2.5;
+    const r = (p.d + c) / 2;
+    if (p.hole === 'step') {
+      body = kit.keep(body.subtract(kit.cyl(r, p.thick - p.pocket, p.thick + 1, seg, x, y)));
+      body = kit.keep(body.subtract(kit.cyl(p.wire / 2, -1, p.thick, seg, x, y)));
+    } else body = kit.keep(body.subtract(kit.cyl(r, -1, p.thick + 1, seg, x, y)));
+    for (const [cx, cy, w, h] of textStrokes(c.toFixed(1))) {
+      body = kit.keep(body.subtract(kit.box(w, h, NUM.depth * 2, [x + cx, -D / 2 + 3 + cy, p.thick])));
+    }
+  });
+  kit.free(body);
+  return body;
+}
+
+// 対向用の支柱4本(印刷用に並べる)
+export function buildPosts(M, p, seg = 64) {
+  const kit = makeKit(M);
+  const tubes = [0, 1, 2, 3].map((i) => {
+    const x = (i - 1.5) * 16;
+    return kit.keep(kit.cyl(6, 0, p.gap, seg, x, 0).subtract(kit.cyl(2.25, -1, p.gap + 1, seg, x, 0)));
+  });
+  const all = kit.keep(M.Manifold.union(tubes));
+  kit.free(all);
+  return all;
+}
+
+export function toSTL(solid) {
+  const { vertProperties: v, triVerts: t, numProp: n } = solid.getMesh();
+  const tris = t.length / 3;
+  const buf = new ArrayBuffer(84 + tris * 50);
+  const dv = new DataView(buf);
+  const head = 'Acoustic Array Designer binary STL, unit = mm';
+  for (let i = 0; i < head.length; i++) dv.setUint8(i, head.charCodeAt(i));
+  dv.setUint32(80, tris, true);
+  let o = 84;
+  for (let i = 0; i < tris; i++) {
+    const P = [0, 1, 2].map((k) => { const q = t[i * 3 + k] * n; return [v[q], v[q + 1], v[q + 2]]; });
+    const e1 = P[1].map((c, k) => c - P[0][k]), e2 = P[2].map((c, k) => c - P[0][k]);
+    const nr = cross(e1, e2), l = Math.hypot(...nr) || 1;
+    for (const c of nr) { dv.setFloat32(o, c / l, true); o += 4; }
+    for (const q of P) for (const c of q) { dv.setFloat32(o, c, true); o += 4; }
+    o += 2;
+  }
+  return buf;
+}
