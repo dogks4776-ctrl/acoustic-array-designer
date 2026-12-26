@@ -57,6 +57,17 @@ export function labelSpots(p, g, dirs) {
   const holeAng = Math.asin(outerR / g.Ro);
   const zMaxOk = g.zRim - 0.8;
   const taken = [];
+  const stand = p.base ? baseSpec(p, g) : null;
+  const lug = p.posts ? lugSpec(p, g) : null;
+  // 台座の柱や耳に隠れる位置には彫らない
+  const covered = (c, rad) => {
+    const m = rad * g.Ro, x = c[0] * g.Ro, y = c[1] * g.Ro, z = c[2] * g.Ro, rh = Math.hypot(x, y);
+    if (stand && z < 0 && rh > stand.rb - stand.tube - m && rh < stand.rb + m) return true;
+    return !!lug && z > lug.zb - m && lug.azimuths.some((az) => {
+      const t = az / DEG;
+      return x * Math.cos(t) + y * Math.sin(t) > 0 && Math.abs(-x * Math.sin(t) + y * Math.cos(t)) < lug.width / 2 + m;
+    });
+  };
   return dirs.map((u, i) => {
     const half = [((String(i + 1).length - 1) * NUM.pitch + NUM.w) / 2 + 0.3, NUM.h / 2 + 0.3];
     const rad = Math.hypot(half[0], half[1]) / g.Ro;
@@ -84,7 +95,7 @@ export function labelSpots(p, g, dirs) {
       });
       const inRim = c[2] * g.Ro + rad * g.Ro <= zMaxOk;
       const free = taken.every((o) => Math.acos(Math.min(1, o.c[0] * c[0] + o.c[1] * c[1] + o.c[2] * c[2])) >= o.rad + rad * 0.85);
-      if (clear && inRim && free) {
+      if (clear && inRim && free && !covered(c, rad)) {
         const spot = { c, up, right, rad, text: String(i + 1) };
         taken.push(spot);
         return spot;
@@ -113,6 +124,45 @@ function engraving(M, kit, g, spots) {
   return parts;
 }
 
+// 結束バンドを通す輪を置ける位置(穴・番号・台座・耳を避ける)
+export const TIE = { w: 9, d: 4, h: 3.2, tunnelW: 5, tunnelH: 1.8, count: 8 };
+export function tieSpots(p, g, dirs, labels = []) {
+  const outerR = p.hole === 'step' ? p.wire / 2 : g.a;
+  const rad = Math.hypot(TIE.w / 2, TIE.d / 2);
+  const stand = p.base ? baseSpec(p, g) : null, lug = p.posts ? lugSpec(p, g) : null;
+  const phiTop = Math.acos(Math.min(1, -(g.zRim - rad - 1) / g.Ro));
+  const out = [];
+  for (let phi = phiTop; phi > 0.2 && out.length < TIE.count; phi -= 2 / g.Ro) {
+    for (let k = 0; k < TIE.count && out.length < TIE.count; k++) {
+      for (const shift of [0, 7, -7, 14, -14, 21, -21]) {
+        const psi = (22.5 + k * 45 + shift) / DEG;
+        if (out.some((o) => o.slot === k)) break;
+        const c = [Math.sin(phi) * Math.cos(psi), Math.sin(phi) * Math.sin(psi), -Math.cos(phi)];
+        const dist = (v) => Math.acos(Math.max(-1, Math.min(1, v[0] * c[0] + v[1] * c[1] + v[2] * c[2]))) * g.Ro;
+        const rh = Math.sin(phi) * g.Ro;
+        if (dirs.some((u) => dist(u) < rad + outerR + 0.6)) continue;
+        if (labels.some((s) => s && dist(s.c) < rad + s.rad * g.Ro)) continue;
+        if (stand && rh > stand.rb - stand.tube - rad && rh < stand.rb + stand.flange) continue;
+        if (lug && lug.azimuths.some((az) => Math.abs(((psi * DEG - az + 540) % 360) - 180) < 12) && -Math.cos(phi) * g.Ro > lug.zb - rad) continue;
+        if (out.some((o) => dist(o.c) < 2 * rad + 1)) continue;
+        out.push({ c, slot: k });
+      }
+    }
+  }
+  return out;
+}
+
+function tieLoops(M, kit, g, spots) {
+  return spots.map(({ c }) => {
+    const up = unit(Math.abs(c[2]) > 0.999 ? [0, 1, 0] : [0, 0, 1].map((v, k) => v - c[2] * c[k]));
+    const x = cross(up, c);
+    const o = c.map((v) => v * g.Ro);
+    const block = kit.box(TIE.w, TIE.d, TIE.h + 1, [0, 0, (TIE.h - 1) / 2]);
+    const tunnel = kit.box(TIE.tunnelW, TIE.d + 2, TIE.tunnelH, [0, 0, TIE.tunnelH / 2 + 0.2]);
+    return kit.keep(kit.keep(block.subtract(tunnel)).transform([...x, 0, ...up, 0, ...c, 0, ...o, 1]));
+  });
+}
+
 export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = false } = {}) {
   const g = derive(p);
   const kit = makeKit(M);
@@ -138,18 +188,23 @@ export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = fal
       body = kit.keep(body.add(lug));
     }
   }
+  const labels = p.numbers && dirs.length ? labelSpots(p, g, dirs) : [];
+  const ties = p.ties ? tieSpots(p, g, dirs, labels) : [];
+  if (ties.length) {
+    const inside = kit.keep(M.Manifold.sphere(g.Ro - 1.2, sphereSeg));
+    for (const loop of tieLoops(M, kit, g, ties)) body = kit.keep(body.add(kit.keep(loop.subtract(inside))));
+  }
   for (const group of holeSpans(p, g)) {
     const tools = dirs.flatMap((u) => group.map((s) => kit.axial(u, s.r, s.from, s.to, seg)));
     if (tools.length) body = kit.keep(body.subtract(kit.keep(M.Manifold.union(tools))));
   }
-  let spots = [];
-  if (numbers && p.numbers && dirs.length) {
-    spots = labelSpots(p, g, dirs);
+  const spots = numbers ? labels : [];
+  if (spots.length) {
     const parts = engraving(M, kit, g, spots);
     if (parts.length) body = kit.keep(body.subtract(kit.keep(M.Manifold.union(parts))));
   }
   kit.free(body);
-  return { solid: body, spots };
+  return { solid: body, spots, ties: ties.length };
 }
 
 // はめ合い試験片: 直径差を0.1 mm刻みで5種類並べた板

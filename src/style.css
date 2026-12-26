@@ -33,6 +33,9 @@ dt{color:var(--sub)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nu
 #messages{padding-left:18px;margin:8px 0}#messages .err{color:var(--bad)}
 .hint{color:var(--sub);font-size:12px}
 [hidden]{display:none!important}
+h2{font-size:13px;margin:14px 0 4px;border-top:1px solid var(--line);padding-top:10px}
+.row{display:flex;gap:6px}.row input{flex:1;min-width:0;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:4px 6px}
+#status{overflow-wrap:anywhere}
 @media (max-width:1000px){
   body{height:auto;min-height:100dvh}
   main{grid-template-columns:1fr 1fr;grid-template-areas:"stage stage" "form report"}
@@ -40,3 +43,7 @@ dt{color:var(--sub)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nu
   #form,#report{overflow:visible}
 }
 @media (max-width:640px){main{grid-template-columns:1fr;grid-template-areas:"stage" "report" "form"}#stage{height:52dvh}}
+#slots{list-style:none;margin:6px 0 0;padding:0;font-size:12px}
+#slots li{border-bottom:1px solid var(--line);padding:6px 0}
+#slots b,#slots span{display:block;overflow-wrap:anywhere}
+#slots button{min-height:30px;padding:2px 12px;margin:4px 6px 0 0}

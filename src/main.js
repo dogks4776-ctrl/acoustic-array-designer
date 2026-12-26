@@ -1,8 +1,11 @@
 import Module from 'manifold-3d';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import stepWorkerCode from 'virtual:step-worker';
-import { DEFAULTS, sanitize, derive, place, check, maxCount } from './layout.js';
-import { buildArray, buildCoupon, buildPosts, labelSpots, toSTL } from './geometry.js';
+import { DEFAULTS, QUALITY, sanitize, derive, place, check, maxCount } from './layout.js';
+import { buildArray, buildCoupon, buildPosts, labelSpots, toSTL, TIE } from './geometry.js';
+import { planSplit, pinSpots, splitSolid, buildPins } from './split.js';
+import { lugSpec } from './spec.js';
+import { zip } from './zip.js';
 import { createViewer } from './viewer.js';
 
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist/replicad_single.wasm';
@@ -31,6 +34,7 @@ function read() {
 function toggles() {
   for (const e of document.querySelectorAll('.stepOnly')) e.hidden = p.hole !== 'step';
   for (const e of document.querySelectorAll('.postOnly')) e.hidden = !p.posts;
+  for (const e of document.querySelectorAll('.splitOnly')) e.hidden = p.split === 1;
 }
 
 function download(data, name, type = 'model/stl') {
@@ -48,66 +52,168 @@ function setButtons() {
   $('csv').disabled = !state.dirs.length;
 }
 
+const invalidStep = () => p.hole === 'step' && (p.thick - p.pocket < 0.8 - 1e-9 || p.wire > p.d + p.clearance - 0.8 + 1e-9);
+const say = (text, cls = '') => { $('status').textContent = text; $('status').className = cls; };
+
+// 表示の切り替え(断面 → 分割 → そのまま)と、組立表示・寸法線
 function section() {
   if (!preview) return;
-  const on = $('cut').checked, { g } = state;
+  const on = $('cut').checked, { g, plan, pins } = state;
   const y = (Number($('cutPos').value) / 100) * g.Ro;
   $('cutOut').textContent = Math.abs(y) < 0.05 ? '中央' : `${y.toFixed(1)} mm`;
   $('cutPos').disabled = !on;
+  const assembly = $('assembly').checked;
   if (on) {
     const cut = preview.trimByPlane([0, 1, 0], y);
     viewer.setSolid(cut); cut.delete();
+  } else if (p.split > 1 && !assembly) {
+    const list = splitSolid(M, preview, plan, pins.pins);
+    viewer.setParts(list, 6);
+    list.forEach((x) => x.solid.delete());
   } else viewer.setSolid(preview);
   viewer.showMarks(!on);
+  const l = lugSpec(p, g);
+  viewer.setAssembly(assembly, g.zRim + p.gap / 2, p.posts ? l.azimuths.map((az) => ({
+    x: l.rHole * Math.cos(az * Math.PI / 180), y: l.rHole * Math.sin(az * Math.PI / 180), z0: g.zRim, z1: g.zRim + p.gap })) : []);
+  const rimIn = Math.sqrt(g.Ri ** 2 - g.zRim ** 2), rimOut = Math.sqrt(g.Ro ** 2 - g.zRim ** 2);
+  viewer.setDimensions($('dims').checked && !assembly ? [
+    { from: [-rimIn, 0, g.zRim + 10], to: [rimIn, 0, g.zRim + 10], text: `開口 ${(2 * rimIn).toFixed(1)}(球の内径 ${p.Di})` },
+    { from: [0, 0, g.zRim], to: [0, 0, -g.Ri], text: `深さ ${g.H}` },
+    { from: [rimIn, 0, g.zRim], to: [rimOut, 0, g.zRim], text: `厚さ ${p.thick}` },
+  ] : [], g.Ro * 0.085);
+}
+
+function sizeOf(solid) {
+  const bb = solid.boundingBox();
+  return bb.max.map((v, k) => v - bb.min[k]);
 }
 
 function update(reframe = false) {
   const g = derive(p), dirs = place(p, g), result = check(p, dirs, g);
-  const max = maxCount(p, g);
-  state = { g, dirs, result };
-  $('status').textContent = result.ok ? '干渉なし' : '要修正';
-  $('status').className = result.ok ? 'ok' : 'ng';
+  const plan = planSplit(p, dirs, g), pins = pinSpots(p, dirs, plan, g);
+  state = { g, dirs, result, plan, pins };
+  const notes = [];
+  if (plan.crossed.length) notes.push(`分割の面が ${plan.crossed.length}個の穴を通ります(番号 ${plan.crossed.slice(0, 8).map((i) => i + 1).join(', ')}${plan.crossed.length > 8 ? ' ほか' : ''})。`);
+  if (pins.thin) notes.push('厚さが5.2 mm未満のため、ピンの穴は開けません。');
+  else if (pins.empty) notes.push(`ピンを置けない合わせ目が${pins.empty}か所あります。`);
+  if (p.numbers && dirs.length) {
+    const miss = labelSpots(p, g, dirs).filter((x) => !x).length;
+    if (miss) notes.push(`番号を彫る場所がない穴が${miss}個あります(対応表CSVで確認できます)。`);
+  }
+  if (p.split > 1 || p.ties) notes.push('分割・ピン・結束バンドの輪はSTLだけに入ります(STEPには含まれません)。');
   $('nHoles').textContent = `${dirs.length} 個`;
-  $('nMax').textContent = `${max} 個`;
+  $('nMax').textContent = `${maxCount(p, g)} 個`;
   $('minWall').textContent = Number.isFinite(result.minWall) ? `${result.minWall.toFixed(2)} mm` : '—';
   $('holeD').textContent = `${(p.d + p.clearance).toFixed(2)} mm`;
   const outD = 2 * Math.sqrt(g.Ro ** 2 - g.zRim ** 2);
-  $('gapHint').textContent = `2つの球の中心が重なる長さは ${(2 * (g.Ri - g.H)).toFixed(0)} mm です(深さが半径と同じなら0)。`;
-  $('messages').replaceChildren(...[...result.errors.map((t) => ['err', t]), ...result.warnings.map((t) => ['', t])]
-    .map(([c, t]) => Object.assign(document.createElement('li'), { className: c, textContent: t })));
+  const same = 2 * (g.Ri - g.H);
+  $('gapHint').textContent = same >= 2
+    ? `支柱の長さは2枚のふちの間隔です。2つの球の中心を一致させるには ${same.toFixed(0)} mm にします。`
+    : '支柱の長さは2枚のふちの間隔です。今の深さ(半球)では、球の中心を一致させると間隔が0になり支柱は使えません。深さを浅くすると使えます。';
   // 段が作れない等の寸法エラー時は、直前のプレビューを残す
-  const buildable = !(p.hole === 'step' && (p.thick - p.pocket < 0.8 - 1e-9 || p.wire > p.d + p.clearance - 0.8 + 1e-9));
-  if (buildable) {
+  if (!invalidStep()) {
     try {
       // 重なった穴があってもプレビューは作る
-      const built = buildArray(M, p, dirs, { seg: 24, sphereSeg: 96, numbers: false }).solid;
-      preview?.delete(); preview = built;
-      const bb = preview.boundingBox();
-      $('size').textContent = `${outD.toFixed(1)} / ${(bb.max[2] - bb.min[2]).toFixed(1)} mm`;
+      const built = buildArray(M, p, dirs, { seg: 24, sphereSeg: 96, numbers: false });
+      preview?.delete(); preview = built.solid;
+      if (p.ties && built.ties < TIE.count) notes.push(`結束バンドの輪は${built.ties}個だけ置けました(穴の間に余白が必要です)。`);
+      const [x, y, z] = sizeOf(preview);
+      $('size').textContent = `${outD.toFixed(1)} / ${z.toFixed(1)} mm`;
+      const volume = preview.volume() / 1000;
+      $('volume').textContent = `${volume.toFixed(0)} cm³`;
+      $('weight').textContent = `約 ${(volume * 1.24).toFixed(0)} g`;
+      let bed = [x, y, z];
+      if (p.split > 1) {
+        const list = splitSolid(M, preview, plan, pins.pins);
+        bed = list.map((q) => sizeOf(q.solid)).reduce((a, b) => a.map((v, k) => Math.max(v, b[k])));
+        list.forEach((q) => q.solid.delete());
+      }
+      $('bed').textContent = bed.map((v) => Math.ceil(v)).join(' × ') + ' mm';
       viewer.setMarks([...result.bad].map((i) => dirs[i]), g.a * 0.92, g.Ri - 2, g.Ro + 2);
       section();
-      if (reframe) viewer.frame(Math.hypot(outD / 2, (bb.max[2] - bb.min[2]) / 2) * 0.95, (bb.max[2] + bb.min[2]) / 2);
+      if (reframe) frame('iso');
     } catch (e) {
       console.error(e);
       result.ok = false;
-      $('status').textContent = 'プレビューを作れません'; $('status').className = 'ng';
+      notes.push('プレビューを作れません。寸法を見直してください。');
     }
   }
+  say(result.ok ? '干渉なし' : '要修正', result.ok ? 'ok' : 'ng');
+  $('messages').replaceChildren(...[...result.errors.map((t) => ['err', t]), ...[...result.warnings, ...notes].map((t) => ['', t])]
+    .map(([c, t]) => Object.assign(document.createElement('li'), { className: c, textContent: t })));
   setButtons();
   store();
+}
+
+function frame(kind) {
+  const { g } = state;
+  const bb = preview.boundingBox();
+  const outR = Math.sqrt(g.Ro ** 2 - g.zRim ** 2) + (p.posts ? 13 : 0);
+  let lo = bb.min[2], hi = bb.max[2];
+  if ($('assembly').checked) hi = 2 * (g.zRim + p.gap / 2) - lo;
+  viewer.frame(Math.hypot(outR, (hi - lo) / 2) * 0.95, (hi + lo) / 2, kind);
 }
 
 function apply(next, reframe) { p = next; fill(); toggles(); update(reframe); }
 
 async function busyRun(label, fn) {
-  busy = true; setButtons();
-  $('status').textContent = label; $('status').className = '';
+  busy = true; setButtons(); say(label);
   await new Promise((r) => setTimeout(r, 30));
-  try { await fn(); busy = false; update(); }
-  catch (e) {
-    busy = false; update();
-    $('status').textContent = `出力に失敗しました: ${e.message}`; $('status').className = 'ng';
+  try {
+    const name = await fn();
+    busy = false; setButtons();
+    say(`保存しました: ${name}`, 'ok');
+  } catch (e) {
+    busy = false; setButtons();
+    say(`出力に失敗しました: ${e.message}`, 'ng');
   }
+}
+
+function save(data, name, type) { download(data, name, type); return name; }
+
+function exportSTL() {
+  const [seg, sphereSeg] = QUALITY[p.quality];
+  const { solid } = buildArray(M, p, state.dirs, { seg, sphereSeg, numbers: true });
+  try {
+    if (p.split === 1) return save(toSTL(solid), `${fileBase()}.stl`);
+    const list = splitSolid(M, solid, state.plan, state.pins.pins);
+    const files = list.map((q, i) => { const data = toSTL(q.solid); q.solid.delete(); return { name: `${fileBase()}_part${i + 1}.stl`, data }; });
+    if (state.pins.pins.length) {
+      const rods = buildPins(M, state.pins.pins.length);
+      files.push({ name: `pins_x${state.pins.pins.length}.stl`, data: toSTL(rods) });
+      rods.delete();
+    }
+    return save(zip(files), `${fileBase()}_split${p.split}.zip`);
+  } finally { solid.delete(); }
+}
+
+// 設定の比較
+const SLOTS = `${KEY}:slots`;
+let slots = [];
+function renderSlots() {
+  const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  // 右の欄は幅が狭いので、表ではなく1件ずつ縦に並べる
+  $('slots').replaceChildren(...slots.map((slot, i) => {
+    const li = document.createElement('li');
+    li.append(el('b', slot.name),
+      el('span', `内径${slot.p.Di}・深さ${slot.p.depth}・${slot.info.holes}穴`),
+      el('span', `壁 ${slot.info.wall}・${slot.info.weight}`));
+    for (const [text, run] of [['開く', () => apply(sanitize(slot.p), true)], ['削除', () => { slots.splice(i, 1); keepSlots(); }]]) {
+      const btn = el('button', text); btn.type = 'button'; btn.addEventListener('click', run); li.append(btn);
+    }
+    return li;
+  }));
+}
+function keepSlots() {
+  try { localStorage.setItem(SLOTS, JSON.stringify(slots)); } catch { /* 保存できない環境では画面内だけで保持 */ }
+  renderSlots();
+}
+function loadSlots() {
+  try {
+    const data = JSON.parse(localStorage.getItem(SLOTS));
+    if (Array.isArray(data)) slots = data.filter((x) => x && x.p && x.info);
+  } catch { slots = []; }
+  renderSlots();
 }
 
 async function main() {
@@ -127,16 +233,20 @@ async function main() {
   // 入力を終えたら、範囲外の値を実際に使う値へ戻す
   form.addEventListener('change', () => { clearTimeout(timer); const old = p; apply(read(), old.Di !== p.Di); });
   form.addEventListener('submit', (e) => e.preventDefault());
-  $('cut').addEventListener('change', () => { section(); if ($('cut').checked) view('side'); });
+  $('cut').addEventListener('change', () => { section(); if ($('cut').checked) frame('side'); });
   $('cutPos').addEventListener('input', section);
-  const view = (kind) => {
-    const bb = preview.boundingBox();
-    const outR = Math.sqrt(state.g.Ro ** 2 - state.g.zRim ** 2);
-    viewer.frame(Math.hypot(outR, (bb.max[2] - bb.min[2]) / 2) * 0.95, (bb.max[2] + bb.min[2]) / 2, kind);
-  };
-  for (const k of ['side', 'top', 'iso']) $(k).addEventListener('click', () => view(k));
+  $('dims').addEventListener('change', section);
+  $('assembly').addEventListener('change', () => { section(); frame('iso'); });
+  for (const k of ['side', 'top', 'iso']) $(k).addEventListener('click', () => frame(k));
+  $('slotSave').addEventListener('click', () => {
+    const name = $('slotName').value.trim() || `案${slots.length + 1}`;
+    slots.push({ name, p: { ...p }, info: { holes: state.dirs.length, wall: $('minWall').textContent, weight: $('weight').textContent } });
+    $('slotName').value = '';
+    keepSlots();
+  });
+  loadSlots();
   $('reset').addEventListener('click', () => apply({ ...DEFAULTS }, true));
-  $('saveJson').addEventListener('click', () => download(JSON.stringify(p, null, 2), 'array-settings.json', 'application/json'));
+  $('saveJson').addEventListener('click', () => say(`保存しました: ${save(JSON.stringify(p, null, 2), 'array-settings.json', 'application/json')}`, 'ok'));
   $('loadJson').addEventListener('change', async (e) => {
     const file = e.target.files[0];
     if (!file) return;
@@ -149,16 +259,12 @@ async function main() {
     }
     e.target.value = '';
   });
-  $('stl').addEventListener('click', () => busyRun('STLを作成中…', () => {
-    const { solid } = buildArray(M, p, state.dirs, { seg: 64, sphereSeg: 256, numbers: true });
-    download(toSTL(solid), `${fileBase()}.stl`);
-    solid.delete();
-  }));
+  $('stl').addEventListener('click', () => busyRun('STLを作成中…', exportSTL));
   $('couponBtn').addEventListener('click', () => {
-    if (p.hole === 'step' && (p.thick - p.pocket < 0.8 || p.wire > p.d + p.clearance - 0.8)) return;
-    const s = buildCoupon(M, p); download(toSTL(s), 'fit-test-coupon.stl'); s.delete();
+    if (invalidStep()) return say('試験片を作れません: 段の厚さか端子用の穴径を直してください。', 'ng');
+    const s = buildCoupon(M, p); say(`保存しました: ${save(toSTL(s), 'fit-test-coupon.stl')}`, 'ok'); s.delete();
   });
-  $('postsBtn').addEventListener('click', () => { const s = buildPosts(M, p); download(toSTL(s), `posts_${p.gap}mm_x4.stl`); s.delete(); });
+  $('postsBtn').addEventListener('click', () => { const s = buildPosts(M, p); say(`保存しました: ${save(toSTL(s), `posts_${p.gap}mm_x4.stl`)}`, 'ok'); s.delete(); });
   $('csv').addEventListener('click', () => {
     const { g, dirs } = state;
     const spots = p.numbers ? labelSpots(p, g, dirs) : [];
@@ -168,7 +274,7 @@ async function main() {
       ...u.map((c) => (c * g.Ri).toFixed(3)),
       p.numbers ? (spots[i] ? '有' : '無') : '無']);
     const head = ['番号', '底からの角度(度)', '方位角(度)', 'X_内面(mm)', 'Y_内面(mm)', 'Z_内面(mm)', '刻印'];
-    download('\ufeff' + [head, ...rows].map((r) => r.join(',')).join('\r\n'), `${fileBase()}.csv`, 'text/csv');
+    say(`保存しました: ${save('\ufeff' + [head, ...rows].map((r) => r.join(',')).join('\r\n'), `${fileBase()}.csv`, 'text/csv')}`, 'ok');
   });
   $('step').addEventListener('click', () => busyRun('STEPを準備中…', () => new Promise((resolve, reject) => {
     worker ??= new Worker(URL.createObjectURL(new Blob([stepWorkerCode], { type: 'text/javascript' })));
@@ -177,7 +283,7 @@ async function main() {
     worker.onmessage = ({ data }) => {
       if (data.progress) $('status').textContent = data.progress;
       else if (data.error) fail(data.error);
-      else { download(data.blob, `${fileBase()}.step`); resolve(); }
+      else resolve(save(data.blob, `${fileBase()}.step`));
     };
     worker.postMessage({ p, dirs: state.dirs, wasmUrl: WASM_URL });
   })));

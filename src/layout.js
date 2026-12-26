@@ -3,11 +3,13 @@ export const DEFAULTS = {
   d: 9.9, count: 60, Di: 120, depth: 60, thick: 7, pocket: 5, wire: 7,
   clearance: 0.4, wall: 1.2, bodyH: 7.1, layout: 'rings', hole: 'step',
   numbers: true, base: false, posts: false, gap: 20,
+  quality: 'std', split: 1, pins: true, ties: false,
 };
 export const LIMITS = {
   d: [3, 40], count: [1, 600], Di: [40, 300], depth: [8, 150], thick: [2, 20],
   pocket: [1, 18], wire: [1, 30], clearance: [0, 2], wall: [0.4, 10], bodyH: [1, 30], gap: [2, 300],
 };
+export const QUALITY = { light: [32, 128], std: [64, 256], fine: [128, 384] }; // [穴の分割数, 球の分割数]
 export const LAYOUTS = { rings: '同心円リング', fibonacci: 'らせん(フィボナッチ)', hex: '六角格子風' };
 
 export function sanitize(input) {
@@ -21,6 +23,8 @@ export function sanitize(input) {
       if (typeof v === 'boolean') p[k] = v;
     } else if (k === 'layout' && LAYOUTS[v]) p[k] = v;
     else if (k === 'hole' && (v === 'step' || v === 'through')) p[k] = v;
+    else if (k === 'quality' && QUALITY[v]) p[k] = v;
+    else if (k === 'split' && [1, 2, 4].includes(Number(v))) p[k] = Number(v);
   }
   p.count = Math.round(p.count);
   return p;
@@ -34,14 +38,18 @@ export function derive(p) {
   const zRim = -(Ri - H);
   const c = (Ri - H + p.wall) / Ri;
   const phiMax = c >= 1 ? -1 : Math.acos(c) - alpha;
-  return { Ri, Ro, a, alpha, thetaMin, H, zRim, phiMax };
+  const tIn = Ri + p.pocket - p.bodyH; // 本体の内側の端
+  const protrude = p.hole === 'step' && p.bodyH > p.pocket && tIn > p.d / 2;
+  const bodyTheta = protrude ? 2 * Math.asin(p.d / 2 / tIn) : 0;
+  const spacing = Math.max(thetaMin, bodyTheta); // 配置で空ける角度
+  return { Ri, Ro, a, alpha, thetaMin, bodyTheta, spacing, H, zRim, phiMax };
 }
 
 export const dirOf = (phi, psi) => [Math.sin(phi) * Math.cos(psi), Math.sin(phi) * Math.sin(psi), -Math.cos(phi)];
 export const angle = (u, v) => Math.acos(Math.max(-1, Math.min(1, u[0] * v[0] + u[1] * v[1] + u[2] * v[2])));
 
 function rings(g, limit) {
-  const { thetaMin: th, phiMax } = g;
+  const { spacing: th, phiMax } = g;
   const out = [];
   if (phiMax < 0) return out;
   out.push(dirOf(0, 0));
@@ -64,7 +72,7 @@ function fibonacci(g, n) {
 }
 
 function hex(g, limit) {
-  const { thetaMin: s, phiMax } = g;
+  const { spacing: s, phiMax } = g;
   if (phiMax < 0) return [];
   const cand = [];
   const m = Math.ceil(phiMax / s) * 2 + 2;
@@ -98,8 +106,8 @@ export function maxCount(p, g = derive(p)) {
   if (p.layout === 'rings') return rings(g, 1e9).length;
   if (p.layout === 'hex') return hex(g, 1e9).length;
   // らせんは個数で全体の配置が変わるので、干渉しない最大の数を上から探す
-  const upper = Math.ceil((1 - Math.cos(g.phiMax + g.thetaMin / 2)) / (1 - Math.cos(g.thetaMin / 2))) + 2;
-  for (let n = upper; n > 1; n--) if (minAngle(fibonacci(g, n)) >= g.thetaMin - 1e-9) return n;
+  const upper = Math.ceil((1 - Math.cos(g.phiMax + g.spacing / 2)) / (1 - Math.cos(g.spacing / 2))) + 2;
+  for (let n = upper; n > 1; n--) if (minAngle(fibonacci(g, n)) >= g.spacing - 1e-9) return n;
   return 1;
 }
 
@@ -119,16 +127,12 @@ export function check(p, dirs, g = derive(p)) {
   }
   if (g.phiMax < 0) errors.push('ドームが浅すぎて、穴を1個も置けません。');
   let holePairs = 0, bodyPairs = 0, minWall = Infinity;
-  // スピーカー本体が内側へ出る場合の当たり判定(段付き穴のみ)
-  const tIn = g.Ri + p.pocket - p.bodyH;
-  const protrude = p.hole === 'step' && p.bodyH > p.pocket && tIn > p.d / 2;
-  const bodyTheta = protrude ? 2 * Math.asin(p.d / 2 / tIn) : 0;
   for (let i = 0; i < dirs.length; i++) for (let j = i + 1; j < dirs.length; j++) {
     const th = angle(dirs[i], dirs[j]);
     const w = g.Ri * (th - 2 * g.alpha);
     if (w < minWall) minWall = w;
     if (th < g.thetaMin - 1e-9) { holePairs++; bad.add(i); bad.add(j); }
-    else if (protrude && th < bodyTheta - 1e-9) { bodyPairs++; bad.add(i); bad.add(j); }
+    else if (th < g.bodyTheta - 1e-9) { bodyPairs++; bad.add(i); bad.add(j); }
   }
   if (holePairs) errors.push(`穴の干渉・壁厚不足: ${holePairs}組`);
   if (bodyPairs) errors.push(`スピーカー本体どうしの接触: ${bodyPairs}組`);

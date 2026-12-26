@@ -4,7 +4,10 @@ import Module from 'manifold-3d';
 import init from 'replicad-opencascadejs';
 import * as r from 'replicad';
 import { DEFAULTS, derive, place, check, maxCount, minAngle, sanitize } from '../src/layout.js';
-import { buildArray, buildCoupon, buildPosts, toSTL } from '../src/geometry.js';
+import { buildArray, buildCoupon, buildPosts, toSTL, labelSpots, tieSpots } from '../src/geometry.js';
+import { planSplit, pinSpots, splitSolid, buildPins } from '../src/split.js';
+import { baseSpec } from '../src/spec.js';
+import { zip } from '../src/zip.js';
 import { buildStepShape, stepBlob } from '../src/step.js';
 
 fs.mkdirSync('dist', { recursive: true });
@@ -64,4 +67,42 @@ for (const [name, over] of Object.entries(cases)) {
 }
 assert.equal(buildCoupon(M, DEFAULTS).decompose().length, 1);
 assert.equal(buildPosts(M, DEFAULTS).decompose().length, 4);
+// 回帰: 小さいドームでも「最大数」はエラーにならない
+for (const Di of [40, 50, 60]) for (const layout of ['rings', 'fibonacci', 'hex']) {
+  const p = sanitize({ ...DEFAULTS, Di, thick: 3, pocket: 2, layout }); p.count = maxCount(p);
+  assert.ok(check(p, place(p)).ok, `maxCount ${Di} ${layout} ${check(p, place(p)).errors}`);
+}
+// 回帰: 台座の柱の下に番号を彫らない
+for (const count of [60, 143]) {
+  const p = sanitize({ ...DEFAULTS, base: true, count }), g = derive(p), b = baseSpec(p, g);
+  for (const s of labelSpots(p, g, place(p)).filter(Boolean)) {
+    const r = Math.hypot(s.c[0], s.c[1]) * g.Ro;
+    assert.ok(r >= b.rb || r <= b.rb - b.tube, 'label under stand ' + s.text);
+  }
+}
+// 分割・ピン・輪
+for (const layout of ['rings', 'fibonacci', 'hex']) for (const split of [2, 4]) for (const extras of [false, true]) for (const count of [60, 143]) {
+  const p = sanitize({ ...DEFAULTS, layout, split, ties: true, base: extras, posts: extras, count });
+  p.count = Math.min(p.count, maxCount(p));
+  const dirs = place(p), g = derive(p), plan = planSplit(p, dirs, g), pins = pinSpots(p, dirs, plan, g);
+  const { solid, ties } = buildArray(M, p, dirs, { seg: 32, sphereSeg: 96, numbers: true });
+  assert.equal(solid.decompose().length, 1, 'ties must be attached');
+  const list = splitSolid(M, solid, plan, pins.pins);
+  const pieces = list.map((q) => q.solid.decompose().length);
+  const sum = list.reduce((t, q) => t + q.solid.volume(), 0);
+  assert.equal(list.length, split);
+  assert.ok(list.every((q) => q.solid.status() === 'NoError' && q.solid.volume() > 100));
+  assert.ok(pieces.every((n) => n === 1), 'detached piece ' + pieces);
+  // ピン穴で減る体積は穴の円柱分とほぼ同じ(スピーカー穴と重ならない)
+  const lost = solid.volume() - sum, expect = pins.pins.length * Math.PI * 1.6 ** 2 * 10;
+  assert.ok(Math.abs(lost - expect) <= expect * 0.03 + 1, `pin volume ${lost} ${expect}`);
+  console.log('split', layout, split, extras ? 'extras' : 'plain', 'n', dirs.length, 'crossed', plan.crossed.length, 'pins', pins.pins.length, 'empty', pins.empty, 'ties', ties, 'pieces', pieces.join('/'));
+  for (const q of list) q.solid.delete();
+}
+{ // 輪は穴にかからない
+  const p = sanitize({ ...DEFAULTS, ties: true }), g = derive(p), dirs = place(p);
+  for (const t of tieSpots(p, g, dirs, labelSpots(p, g, dirs))) for (const u of dirs) assert.ok(Math.acos(u[0]*t.c[0]+u[1]*t.c[1]+u[2]*t.c[2]) * g.Ro > 4.9 + p.wire / 2);
+  assert.equal(buildPins(M, 4).decompose().length, 4);
+  fs.writeFileSync('dist/t.zip', Buffer.from(await zip([{ name: 'a.stl', data: toSTL(buildPins(M, 2)) }, { name: 'b.txt', data: new TextEncoder().encode('x') }]).arrayBuffer()));
+}
 console.log('ALL OK');
