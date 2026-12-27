@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 export function createViewer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -12,7 +13,7 @@ export function createViewer(canvas) {
   const light = new THREE.DirectionalLight(0xffffff, 1.4);
   light.position.set(1, -1, 2);
   camera.add(light); scene.add(camera);
-  const material = new THREE.MeshStandardMaterial({ color: 0x8fa6c4, roughness: 0.65, metalness: 0.05, flatShading: true });
+  const material = new THREE.MeshStandardMaterial({ color: 0x8fa6c4, roughness: 0.65, metalness: 0.05 });
   const badMat = new THREE.MeshBasicMaterial({ color: 0xe53935, transparent: true, opacity: 0.75 });
   const mesh = new THREE.Mesh(new THREE.BufferGeometry(), material);
   const marks = new THREE.Group();
@@ -30,8 +31,8 @@ export function createViewer(canvas) {
     for (let i = 0; i < t.length; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = v[t[i] * n + k];
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.computeVertexNormals();
-    return geo;
+    // 丸い面はなめらかに、35度より鋭い角はくっきり見せる
+    return toCreasedNormals(geo, (35 * Math.PI) / 180);
   };
   const empty = (group) => {
     group.traverse((o) => { o.geometry?.dispose(); o.material?.map?.dispose(); });

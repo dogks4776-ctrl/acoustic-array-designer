@@ -1,5 +1,6 @@
 // 図面(A4・200dpi)を canvas に描いて PDF にする
 import { derive, LAYOUTS } from './layout.js';
+import { chamferOf, faceDistance } from './spec.js';
 import { buildArray } from './geometry.js';
 import { groupOf, GROUP_COLORS, GROUP_MODES, groupName } from './groups.js';
 import { pdf } from './pdf.js';
@@ -192,7 +193,9 @@ export function drawPages(M, p, dirs, info) {
     const rows = [
       ['半球の内径', `${p.Di} mm`], ['ドームの深さ', `${g.H} mm`], ['厚さ', `${p.thick} mm`], ['スピーカー直径', `${p.d} mm`],
       ['クリアランス(直径差)', `${p.clearance} mm`], ['穴の形', p.hole === 'step' ? `段付き(深さ ${p.pocket} mm、端子用 ${p.wire} mm)` : '貫通穴'],
-      ['スピーカー高さ', `${p.bodyH} mm`], ['最小壁厚(指定)', `${p.wall} mm`], ['配置方式', LAYOUTS[p.layout]], ['穴数', `${N} 個`],
+      ['スピーカー高さ', `${p.bodyH} mm`],
+      ['穴の中の突起', p.ribs ? `3本(締め代 ${p.fit} mm)` : 'なし'], ['穴の入口の面取り', chamferOf(p) ? `${chamferOf(p).toFixed(2)} mm(45度)` : 'なし'],
+      ['球の中心から発音面まで', faceDistance(p, g) === null ? '決まらない(貫通穴)' : `${faceDistance(p, g).toFixed(3)} mm`], ['最小壁厚(指定)', `${p.wall} mm`], ['配置方式', LAYOUTS[p.layout]], ['穴数', `${N} 個`],
       ['分割', p.split === 1 ? 'しない' : `${p.split}分割(ピン ${p.pins ? 'あり' : 'なし'})`], ['結束バンドの輪', p.ties ? 'あり' : 'なし'],
       ['台座 / 対向用の耳', `${p.base ? 'あり' : 'なし'} / ${p.posts ? `あり(支柱 ${p.gap} mm)` : 'なし'}`], ['色分け', GROUP_MODES[p.groupMode]],
       ...info,
@@ -222,6 +225,21 @@ export function drawPages(M, p, dirs, info) {
         (Math.acos(Math.min(1, -u[2])) * 180 / Math.PI).toFixed(2),
         ((Math.atan2(u[1], u[0]) * 180 / Math.PI + 360) % 360).toFixed(2),
         ...u.map((c) => (c * g.Ri).toFixed(2))];
+      values.forEach((v, c) => page.text(String(v), cols[c][0], y, { size: 3.2, align: 'right' }));
+    });
+    pages.push(page);
+  }
+  // 発音面の座標表(段付き穴だけ)
+  const face = faceDistance(p, g);
+  for (let n = 0; face !== null && n < total; n++) {
+    const page = newPage(`発音面の座標表 ${n + 1}/${total}`, '発音面の中心(mm、原点は球の中心)と、音が出る向き(単位ベクトル)。設計上の値で、実物の測定値ではありません');
+    const cols = [[22, '番号'], [52, 'X'], [82, 'Y'], [112, 'Z'], [138, '向きX'], [164, '向きY'], [190, '向きZ']];
+    for (const [x, t] of cols) page.text(t, x, 33, { size: 3.3, bold: true, align: 'right' });
+    page.line(12, 37, 198, 37, { width: 0.3 });
+    dirs.slice(n * PER, (n + 1) * PER).forEach((u, j) => {
+      const i = n * PER + j, y = 42 + j * 5.3;
+      if (j % 2) { page.x.fillStyle = '#f2f4f7'; page.x.fillRect(12 * MM, (y - 2.65) * MM, 186 * MM, 5.3 * MM); }
+      const values = [i + 1, ...u.map((c) => (c * face).toFixed(3)), ...u.map((c) => (-c).toFixed(5))].map((v) => String(v).replace(/^-(0\.0+)$/, '$1'));
       values.forEach((v, c) => page.text(String(v), cols[c][0], y, { size: 3.2, align: 'right' }));
     });
     pages.push(page);

@@ -1,6 +1,6 @@
 import init from 'replicad-opencascadejs';
 import * as r from 'replicad';
-import { buildStepShape, stepBlob } from './step.js';
+import { buildStepParts, stepBlob } from './step.js';
 
 let ready, loaded = false;
 self.onmessage = async ({ data }) => {
@@ -12,7 +12,7 @@ self.onmessage = async ({ data }) => {
     await ready;
     loaded = true;
     self.postMessage({ progress: `STEPを作成中…(穴 ${data.dirs.length}個)` });
-    self.postMessage({ blob: stepBlob(buildStepShape(data.p, data.dirs)) });
+    self.postMessage({ blob: stepBlob(buildStepParts(data.p, data.dirs)) });
   } catch (e) {
     self.postMessage({ error: loaded ? e?.message || String(e) : 'CADエンジンを読み込めません。インターネット接続を確認してください' });
     if (!loaded) ready = undefined;

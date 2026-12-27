@@ -16,6 +16,10 @@ export const HELP = {
   pocket: '内側の面から、段(止まる所)までの深さです。',
   wire: '段の奥を抜ける、端子と配線のための穴の直径です。',
   bodyH: 'スピーカーの高さです。穴より高いと、内側に出る分を考えて配置します。',
+  ribs: '穴の中に縦の細い筋を3本付けて、スピーカーを軽く締めて保持します。',
+  fit: '突起がスピーカーに食い込む量(直径の差)です。大きいほどきつくなります。まず試験片で確かめてください。',
+  chamfer: '穴の入口の角を斜めに落として、スピーカーを入れやすくします。壁が薄いと自動で小さくします。',
+  stepNumbers: 'STEPにも穴番号を彫ります。出力に時間がかかります。',
   wall: 'となり合う穴の間に、最低限残す壁の厚さです。',
   split: '大きいドームを小さい部品に分けて印刷します。黄色い面で切ります。',
   pins: '切り口に穴を開け、ピンを差して位置を合わせます。',
@@ -50,6 +54,8 @@ export function highlightOf(name, p, dirs, result) {
       }
       return pair ? { rings: pair.map((u) => ({ at: at(u, g.Ri - 0.3), normal: u, r: g.a })), lines: [pair.map((u) => at(u, g.Ri - 0.5))] } : {};
     }
+    case 'ribs': case 'fit': return { rings: rings(g.a, g.Ri + (p.hole === 'step' ? p.pocket : p.thick) / 2) };
+    case 'chamfer': return { rings: rings(g.a, g.Ri - 0.3) };
     case 'count': case 'layout': case 'numbers': return { rings: rings(g.a, g.Ri - 0.3) };
     case 'split': case 'pins': return p.split === 1 ? {} : { planes: (p.split === 2 ? [[0, 1, 0]] : [[0, 1, 0], [1, 0, 0]]).map((normal) => ({ normal, size: g.Ro * 2.3, z: (g.zRim - g.Ro) / 2 })) };
     case 'gap': case 'posts': return { rings: [circle(rimOut, g.zRim)], lines: p.posts ? [[[rimOut + 7, 0, g.zRim], [rimOut + 7, 0, g.zRim + p.gap]]] : [] };

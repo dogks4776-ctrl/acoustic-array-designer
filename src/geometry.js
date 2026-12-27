@@ -1,6 +1,6 @@
 // manifold による立体生成(プレビューとSTL)
 import { derive } from './layout.js';
-import { holeSpans, baseSpec, lugSpec, NUM } from './spec.js';
+import { sphereHole, holeShape, baseSpec, lugSpec, NUM, RIB } from './spec.js';
 
 const DEG = 180 / Math.PI;
 
@@ -27,6 +27,21 @@ function makeKit(M) {
       return keep(c.translate(center));
     },
   };
+}
+
+// Z軸に沿った穴の削り型。突起のところは削らずに残す
+function holeTool(M, kit, { profile, rib }, seg) {
+  let tool = kit.keep(M.Manifold.revolve([profile], seg));
+  if (rib) {
+    for (let i = 0; i < RIB.count; i++) {
+      const t = (2 * Math.PI * i) / RIB.count, c = Math.cos(t), s = Math.sin(t), w = RIB.width / 2;
+      const prism = kit.keep(M.Manifold.extrude([rib], RIB.width));
+      // 断面の(x, y)を(半径, 軸)へ、押し出し方向を周方向へ
+      const bar = kit.keep(prism.transform([c, s, 0, 0, 0, 0, 1, 0, s, -c, 0, 0, -s * w, c * w, 0, 1]));
+      tool = kit.keep(tool.subtract(bar));
+    }
+  }
+  return tool;
 }
 
 // 7セグメントの数字。[中心x, 中心y, 幅, 高さ] の並びを返す
@@ -194,9 +209,17 @@ export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = fal
     const inside = kit.keep(M.Manifold.sphere(g.Ro - 1.2, sphereSeg));
     for (const loop of tieLoops(M, kit, g, ties)) body = kit.keep(body.add(kit.keep(loop.subtract(inside))));
   }
-  for (const group of holeSpans(p, g)) {
-    const tools = dirs.flatMap((u) => group.map((s) => kit.axial(u, s.r, s.from, s.to, seg)));
-    if (tools.length) body = kit.keep(body.subtract(kit.keep(M.Manifold.union(tools))));
+  if (dirs.length) {
+    const tool = holeTool(M, kit, sphereHole(p, g), seg);
+    const tools = dirs.map((u) => {
+      const phi = Math.acos(Math.max(-1, Math.min(1, -u[2])));
+      // 回す順番は step.js と同じ(突起の向きをSTLとSTEPでそろえる)
+      const psi = Math.atan2(u[1], u[0]) * DEG;
+      const rz = kit.keep(tool.rotate([0, 0, -psi]));
+      const ry = kit.keep(rz.rotate([0, 180 - phi * DEG, 0]));
+      return kit.keep(ry.rotate([0, 0, psi]));
+    });
+    body = kit.keep(body.subtract(kit.keep(M.Manifold.union(tools))));
   }
   const spots = numbers ? labels : [];
   if (spots.length) {
@@ -207,8 +230,9 @@ export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = fal
   return { solid: body, spots, ties: ties.length };
 }
 
-// はめ合い試験片: 直径差を0.1 mm刻みで5種類並べた板
+// はめ合い試験片: 突起ありは締め代を0.05 mm刻み、突起なしは直径差を0.1 mm刻みで5種類
 export function couponSteps(p) {
+  if (p.ribs) return [0, 0.05, 0.1, 0.15, 0.2];
   const start = Math.max(0, Math.round((p.clearance - 0.2) * 10) / 10);
   return [0, 1, 2, 3, 4].map((i) => Math.round((start + i * 0.1) * 10) / 10);
 }
@@ -218,12 +242,12 @@ export function buildCoupon(M, p, seg = 96) {
   let body = kit.box(W, D, p.thick, [0, 0, p.thick / 2]);
   couponSteps(p).forEach((c, i) => {
     const x = (i - 2) * pitch, y = 2.5;
-    const r = (p.d + c) / 2;
-    if (p.hole === 'step') {
-      body = kit.keep(body.subtract(kit.cyl(r, p.thick - p.pocket, p.thick + 1, seg, x, y)));
-      body = kit.keep(body.subtract(kit.cyl(p.wire / 2, -1, p.thick, seg, x, y)));
-    } else body = kit.keep(body.subtract(kit.cyl(r, -1, p.thick + 1, seg, x, y)));
-    for (const [cx, cy, w, h] of textStrokes(c.toFixed(1))) {
+    const q = p.ribs ? { ...p, fit: c } : { ...p, clearance: c };
+    const shape = holeShape(q, (q.d + q.clearance) / 2, 0, p.pocket, p.thick + 2);
+    const tool = holeTool(M, kit, shape, seg);
+    const flipped = kit.keep(tool.rotate([180, 0, 0]));
+    body = kit.keep(body.subtract(kit.keep(flipped.translate([x, y, p.thick]))));
+    for (const [cx, cy, w, h] of textStrokes(c.toFixed(p.ribs ? 2 : 1))) {
       body = kit.keep(body.subtract(kit.box(w, h, NUM.depth * 2, [x + cx, -D / 2 + 3 + cy, p.thick])));
     }
   });

@@ -5,12 +5,12 @@ import init from 'replicad-opencascadejs';
 import * as r from 'replicad';
 import { DEFAULTS, derive, place, check, maxCount, minAngle, sanitize } from '../src/layout.js';
 import { buildArray, buildCoupon, buildPosts, toSTL, labelSpots, tieSpots } from '../src/geometry.js';
-import { planSplit, pinSpots, splitSolid, buildPins } from '../src/split.js';
-import { baseSpec } from '../src/spec.js';
+import { planSplit, pinSpots, splitSolid, buildPins, PIN } from '../src/split.js';
+import { baseSpec, chamferOf, faceDistance, RIB } from '../src/spec.js';
 import { zip } from '../src/zip.js';
 import { groupOf } from '../src/groups.js';
 import { pdf } from '../src/pdf.js';
-import { buildStepShape, stepBlob } from '../src/step.js';
+import { buildStepShape, buildStepParts, stepBlob } from '../src/step.js';
 
 fs.mkdirSync('dist', { recursive: true });
 const M = await Module(); M.setup();
@@ -67,7 +67,7 @@ for (const [name, over] of Object.entries(cases)) {
   if (!over.base && !over.posts) assert.ok(Math.abs(bb.max[0] - Math.sqrt(g.Ro ** 2 - g.zRim ** 2)) < 0.05, 'diameter');
   fs.writeFileSync(`dist/test_${name}.stl`, Buffer.from(toSTL(solid)));
 }
-assert.equal(buildCoupon(M, DEFAULTS).decompose().length, 1);
+for (const over of [{}, { ribs: false }, { hole: 'through' }, { chamfer: 0 }]) assert.equal(buildCoupon(M, sanitize(over)).decompose().length, 1, 'coupon');
 assert.equal(buildPosts(M, DEFAULTS).decompose().length, 4);
 // 回帰: 小さいドームでも「最大数」はエラーにならない
 for (const Di of [40, 50, 60]) for (const layout of ['rings', 'fibonacci', 'hex']) {
@@ -128,4 +128,71 @@ for (const groupMode of ['height', 'azimuth', 'number']) for (const layout of ['
 { const bytes = Buffer.from(await pdf([{ jpeg: new Uint8Array([1, 2, 3]), w: 1, h: 1 }]).arrayBuffer()).toString('latin1');
   const xref = Number(bytes.match(/startxref\n(\d+)/)[1]);
   assert.ok(bytes.startsWith('%PDF') && bytes.slice(xref, xref + 4) === 'xref'); }
+// 突起・面取り・段の実寸を、出力する形から測る
+const probe = (solid, at) => {
+  const cube = M.Manifold.cube([0.04, 0.04, 0.04], true), put = cube.translate(at), hit = solid.intersect(put);
+  const v = hit.volume(); cube.delete(); put.delete(); hit.delete();
+  return v > 3e-5;
+};
+const probeStep = (shape, at) => {
+  const box = r.makeBox(at.map((v) => v - 0.02), at.map((v) => v + 0.02));
+  return r.measureVolume(shape.clone().intersect(box)) > 3e-5;
+};
+// 穴の座標系(軸方向 t、半径 rad、角度 deg)→ 全体の座標
+const toWorld = (u, t, rad, deg) => {
+  const phi = Math.PI - Math.acos(-u[2]), psi = Math.atan2(u[1], u[0]), th = (deg * Math.PI) / 180 - psi;
+  const x = rad * Math.cos(th), y = rad * Math.sin(th), z = t;
+  const x1 = x * Math.cos(phi) + z * Math.sin(phi), z1 = -x * Math.sin(phi) + z * Math.cos(phi);
+  return [x1 * Math.cos(psi) - y * Math.sin(psi), x1 * Math.sin(psi) + y * Math.cos(psi), z1];
+};
+{
+  const p = sanitize(DEFAULTS), g = derive(p), dirs = place(p);
+  const { solid } = buildArray(M, p, dirs, { seg: 256, sphereSeg: 640 });
+  const shape = buildStepShape(p, dirs);
+  const holeAt = (t) => {
+    const s = solid.slice(-t);
+    const loop = s.toPolygons().find((q) => q.every(([x, y]) => Math.hypot(x, y) < g.a + 1));
+    s.delete();
+    const radii = loop.map(([x, y]) => Math.hypot(x, y));
+    return [Math.min(...radii), Math.max(...radii)];
+  };
+  const [ribR, holeR] = holeAt(g.Ri + p.pocket - 1);
+  const surface = Math.sqrt(g.Ri ** 2 - g.a ** 2), c = chamferOf(p);
+  const mouth = holeAt(surface + 0.05)[1];
+  console.log('rib inscribed d', (2 * ribR).toFixed(3), 'hole d', (2 * holeR).toFixed(3), 'chamfer', c.toFixed(2), 'mouth r', mouth.toFixed(3));
+  assert.ok(Math.abs(2 * ribR - (p.d - p.fit)) < 0.02);
+  assert.ok(Math.abs(2 * holeR - (p.d + p.clearance)) < 0.02);
+  assert.ok(Math.abs(mouth - (g.a + c - 0.05)) < 0.02);
+  // STLとSTEPで突起の向きがそろっているか、段の位置が正しいか
+  const inRib = (g.a + (p.d - p.fit) / 2) / 2, ledge = g.Ri + p.pocket, ledgeR = (p.wire / 2 + (p.d - p.fit) / 2) / 2;
+  for (const i of [0, 7, 23, 41, 59]) {
+    const u = dirs[i];
+    for (let k = 0; k < RIB.count; k++) {
+      for (const [at, want, what] of [
+        [toWorld(u, ledge - 1, inRib, k * 120), true, 'rib'], [toWorld(u, ledge - 1, inRib, k * 120 + 60), false, 'gap'],
+      ]) {
+        assert.equal(probe(solid, at), want, `STL ${what} hole ${i + 1}`);
+        assert.equal(probeStep(shape, at), want, `STEP ${what} hole ${i + 1}`);
+      }
+    }
+    assert.ok(probe(solid, toWorld(u, ledge + 0.05, ledgeR, 60)) && !probe(solid, toWorld(u, ledge - 0.05, ledgeR, 60)), 'ledge ' + i);
+  }
+  assert.ok(Math.abs(faceDistance(p, g) - (ledge - p.bodyH)) < 1e-9);
+  assert.equal(faceDistance(sanitize({ hole: 'through' }), g), null);
+}
+// STEP: 分割・ピン・輪・番号を含めても、部品の数と体積がSTLと合う
+for (const over of [{ split: 2, ties: true }, { split: 4, ties: true, stepNumbers: true, count: 30 }, { wall: 0.4, chamfer: 1.5, count: 100 }, { wall: 0.2, count: 143 }, { Di: 60, thick: 6, d: 9.9 }, { Di: 200, depth: 100, count: 100 }, { Di: 160, depth: 80, count: 60, ribs: false }, { Di: 300, depth: 150, count: 40 }, { Di: 200, depth: 100, count: 100, layout: 'hex' }]) {
+  const p = sanitize({ ...DEFAULTS, ...over });
+  p.count = Math.min(p.count, maxCount(p));
+  const dirs = place(p), g = derive(p), plan = planSplit(p, dirs, g), pins = pinSpots(p, dirs, plan, g);
+  const { solid } = buildArray(M, p, dirs, { seg: 64, sphereSeg: 256, numbers: p.stepNumbers });
+  const list = p.split > 1 ? splitSolid(M, solid, plan, pins.pins) : [{ solid }];
+  const mesh = list.reduce((t, q) => t + q.solid.volume(), 0) + pins.pins.length * Math.PI * 1.5 ** 2 * PIN.length;
+  const parts = buildStepParts(p, dirs);
+  const back = await r.importSTEP(stepBlob(parts));
+  const solids = [...r.iterTopo(back.wrapped, 'solid')].length, vol = r.measureVolume(back);
+  console.log('step parts', JSON.stringify(over), 'solids', solids, 'mesh', mesh.toFixed(0), 'step', vol.toFixed(0));
+  assert.equal(solids, p.split + pins.pins.length);
+  assert.ok(Math.abs(vol - mesh) / mesh < 0.002, 'step volume');
+}
 console.log('ALL OK');

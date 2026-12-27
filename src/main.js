@@ -4,7 +4,7 @@ import stepWorkerCode from 'virtual:step-worker';
 import { DEFAULTS, QUALITY, sanitize, derive, place, check, maxCount } from './layout.js';
 import { buildArray, buildCoupon, buildPosts, labelSpots, toSTL, TIE } from './geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins } from './split.js';
-import { lugSpec } from './spec.js';
+import { lugSpec, faceDistance } from './spec.js';
 import { zip } from './zip.js';
 import { createViewer } from './viewer.js';
 import { groupOf, GROUP_COLORS, groupName } from './groups.js';
@@ -15,7 +15,7 @@ const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist
 const KEY = 'acoustic-array-designer:v1';
 const $ = (id) => document.getElementById(id);
 const form = $('form');
-let p = { ...DEFAULTS }, state, preview, M, viewer, timer, worker, busy = false, tab = 1, focused = null;
+let p = { ...DEFAULTS }, state, preview, M, viewer, timer, fineTimer, worker, busy = false, tab = 1, focused = null;
 
 function load() { try { return sanitize(JSON.parse(localStorage.getItem(KEY))); } catch { return { ...DEFAULTS }; } }
 function store() { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* 保存できない環境では無視 */ } }
@@ -39,6 +39,8 @@ function toggles() {
   for (const e of document.querySelectorAll('.postOnly')) e.hidden = !p.posts;
   for (const e of document.querySelectorAll('.splitOnly')) e.hidden = p.split === 1;
   for (const e of document.querySelectorAll('.groupOnly')) e.hidden = p.groupMode === 'none';
+  for (const e of document.querySelectorAll('.ribOnly')) e.hidden = !p.ribs;
+  for (const e of document.querySelectorAll('.numOnly')) e.hidden = !p.numbers;
 }
 
 function download(data, name, type = 'model/stl') {
@@ -174,7 +176,6 @@ function update(reframe = false) {
     const miss = labelSpots(p, g, dirs).filter((x) => !x).length;
     if (miss) notes.push(`番号を彫る場所がない穴が${miss}個あります(対応表CSVで確認できます)。`);
   }
-  if (p.split > 1 || p.ties) notes.push('分割・ピン・結束バンドの輪はSTLだけに入ります(STEPには含まれません)。');
   $('nHoles').textContent = `${dirs.length} 個`;
   $('nMax').textContent = `${maxCount(p, g)} 個`;
   $('minWall').textContent = Number.isFinite(result.minWall) ? `${result.minWall.toFixed(2)} mm` : '—';
@@ -206,6 +207,7 @@ function update(reframe = false) {
       viewer.setMarks([...result.bad].map((i) => dirs[i]), g.a * 0.92, g.Ri - 2, g.Ro + 2);
       section();
       if (reframe) frame('iso');
+      refine();
     } catch (e) {
       console.error(e);
       result.ok = false;
@@ -218,6 +220,20 @@ function update(reframe = false) {
   fixList();
   setButtons();
   store();
+}
+
+// 操作が止まったら、画面の形だけを細かく作り直す
+function refine() {
+  clearTimeout(fineTimer);
+  fineTimer = setTimeout(() => {
+    if (busy || invalidStep()) return;
+    try {
+      const seg = state.dirs.length > 200 ? 48 : 64;
+      const built = buildArray(M, p, state.dirs, { seg, sphereSeg: 192, numbers: false });
+      preview?.delete(); preview = built.solid;
+      section();
+    } catch (e) { console.error(e); /* 作れないときは粗い形のまま */ }
+  }, 700);
 }
 
 function frame(kind) {
@@ -375,7 +391,15 @@ async function main() {
       ((Math.atan2(u[1], u[0]) * 180 / Math.PI + 360) % 360).toFixed(2),
       ...u.map((c) => (c * g.Ri).toFixed(3)),
       p.numbers ? (spots[i] ? '有' : '無') : '無', groups ? groupName(groups[i]) : '']);
-    const head = ['番号', '底からの角度(度)', '方位角(度)', 'X_内面(mm)', 'Y_内面(mm)', 'Z_内面(mm)', '刻印', 'グループ'];
+    const face = faceDistance(p, g);
+    // 発音面の中心と、音が出る向き(球の中心向きの単位ベクトル)
+    const fix = (v) => (v + 0).toFixed(6).replace(/^-(0\.0+)$/, '$1');
+    rows.forEach((row, i) => {
+      const u = dirs[i];
+      row.push(...(face === null ? ['', '', ''] : u.map((c) => fix(c * face))), ...u.map((c) => fix(-c)));
+    });
+    const head = ['番号', '底からの角度(度)', '方位角(度)', 'X_内面(mm)', 'Y_内面(mm)', 'Z_内面(mm)', '刻印', 'グループ',
+      'X_発音面(mm)', 'Y_発音面(mm)', 'Z_発音面(mm)', '向きX', '向きY', '向きZ'];
     say(`保存しました: ${save('\ufeff' + [head, ...rows].map((r) => r.join(',')).join('\r\n'), `${fileBase()}.csv`, 'text/csv')}`, 'ok');
   });
   $('step').addEventListener('click', () => busyRun('STEPを準備中…', () => new Promise((resolve, reject) => {

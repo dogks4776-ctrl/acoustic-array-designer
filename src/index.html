@@ -51,6 +51,11 @@
       <label>穴の形 <span><select name="hole"><option value="step">段付き穴</option><option value="through">貫通穴</option></select></span></label>
       <label class="stepOnly">穴の深さ <span><input name="pocket" type="number" step="0.5" inputmode="decimal">mm</span></label>
       <label class="stepOnly">端子用の穴径 <span><input name="wire" type="number" step="0.5" inputmode="decimal">mm</span></label>
+      <label>入口の面取り <span><input name="chamfer" type="number" step="0.1" inputmode="decimal">mm</span></label>
+      <h2>保持の突起</h2>
+      <label class="chk"><input name="ribs" type="checkbox">穴の中に突起を3本付ける</label>
+      <label class="ribOnly">締め代 <span><input name="fit" type="number" step="0.05">mm</span></label>
+      <p class="hint ribOnly">締め代を決めるには、④の試験片を先に印刷してください。</p>
     </div>
 
     <div class="panel" data-panel="3">
@@ -68,13 +73,14 @@
 
     <div class="panel" data-panel="4">
       <h2>3Dプリント用</h2>
-      <label>STLの細かさ <span><select name="quality"><option value="light">軽い</option><option value="std">標準</option><option value="fine">細かい</option></select></span></label>
+      <label>STLの細かさ <span><select name="quality"><option value="light">軽い</option><option value="std">標準</option><option value="fine">細かい</option><option value="ultra">最高(大きいファイル)</option></select></span></label>
       <button type="button" id="stl" class="primary wide">STL出力</button>
       <button type="button" id="couponBtn" class="wide">はめ合い試験片STL</button>
       <button type="button" id="postsBtn" class="postOnly wide">支柱4本STL</button>
       <h2>CADで編集する</h2>
       <button type="button" id="step" class="primary wide">STEP出力</button>
-      <p class="hint">分割・ピン・結束バンドの輪・番号はSTEPに含まれません。初回はインターネット接続が必要です(約23 MB)。</p>
+      <label class="chk numOnly"><input name="stepNumbers" type="checkbox">STEPにも穴番号を彫る</label>
+      <p class="hint">分割・ピン・結束バンドの輪もSTEPに入ります。初回はインターネット接続が必要です(約23 MB)。</p>
       <h2>図面と表</h2>
       <button type="button" id="pdf" class="primary wide">図面PDF</button>
       <button type="button" id="csv" class="wide">穴の対応表CSV</button>
