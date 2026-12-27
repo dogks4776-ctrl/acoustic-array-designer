@@ -4,7 +4,7 @@ export const DEFAULTS = {
   d: 9.9, count: 60, Di: 120, depth: 60, thick: 7, pocket: 5, wire: 7,
   clearance: 0.4, wall: 1.2, bodyH: 7.1, layout: 'rings', hole: 'step',
   numbers: true, base: false, posts: false, gap: 20,
-  quality: 'std', split: 1, pins: true, ties: false, groupMode: 'none', groups: 4,
+  quality: 'std', split: 1, pins: true, groupMode: 'none', groups: 4,
   ribs: true, fit: 0.1, chamfer: 0.4, stepNumbers: false,
   autoGap: true, standTabs: false,
 };

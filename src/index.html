@@ -55,9 +55,8 @@
       <label class="chk"><input name="ribs" type="checkbox">穴の中に突起を3本付ける</label>
       <label class="ribOnly">締め代 <span><input name="fit" type="number" step="0.05">mm</span></label>
       <p class="hint ribOnly">締め代を決めるには、試験片を先に印刷してください。</p>
-      <h2>分割と配線</h2>
+      <h2>分割と刻印</h2>
       <label class="chk splitOnly"><input name="pins" type="checkbox">組み合わせピンの穴を開ける</label>
-      <label class="chk"><input name="ties" type="checkbox">結束バンド用の輪を付ける</label>
       <label class="chk"><input name="numbers" type="checkbox">穴番号を刻印する</label>
       <h2>色分け</h2>
       <label>分け方 <span><select name="groupMode"><option value="none">色分けしない</option><option value="height">高さ(リング)ごと</option><option value="azimuth">方位(向き)ごと</option><option value="number">番号順に等分</option></select></span></label>
@@ -67,7 +66,7 @@
       <label>STLの細かさ <span><select name="quality"><option value="light">軽い</option><option value="std">標準</option><option value="fine">細かい</option><option value="ultra">最高(大きいファイル)</option></select></span></label>
       <button type="button" id="step" class="primary wide">STEP出力</button>
       <label class="chk numOnly"><input name="stepNumbers" type="checkbox">STEPにも穴番号を彫る</label>
-      <p class="hint">分割・ピン・結束バンドの輪もSTEPに入ります。初回はインターネット接続が必要です(約23 MB)。</p>
+      <p class="hint">分割・ピンもSTEPに入ります。初回はインターネット接続が必要です(約23 MB)。</p>
       <button type="button" id="csv" class="wide">穴の対応表CSV</button>
     </div>
   </form>

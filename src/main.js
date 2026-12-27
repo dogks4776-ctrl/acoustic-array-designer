@@ -2,7 +2,7 @@ import Module from 'manifold-3d';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import stepWorkerCode from 'virtual:step-worker';
 import { DEFAULTS, QUALITY, sanitize, derive, place, check, maxCount } from './layout.js';
-import { buildArray, buildCoupon, buildPosts, buildStand, labelSpots, toSTL, TIE } from './geometry.js';
+import { buildArray, buildCoupon, buildPosts, buildStand, labelSpots, toSTL } from './geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins } from './split.js';
 import { lugSpec, faceDistance, STAND } from './spec.js';
 import { zip } from './zip.js';
@@ -216,7 +216,6 @@ function update(reframe = false) {
       // 重なった穴があってもプレビューは作る
       const built = buildArray(M, p, dirs, { seg: 24, sphereSeg: 96, numbers: false });
       preview?.delete(); preview = built.solid;
-      if (p.ties && built.ties < TIE.count) notes.push(`結束バンドの輪は${built.ties}個だけ置けました(穴の間に余白が必要です)。`);
       const [x, y, z] = sizeOf(preview);
       $('size').textContent = `${outD.toFixed(1)} / ${z.toFixed(1)} mm`;
       const volume = preview.volume() / 1000;

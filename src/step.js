@@ -2,7 +2,7 @@
 import * as r from 'replicad';
 import { derive } from './layout.js';
 import { sphereHole, baseSpec, lugSpec, tabSpec, STAND, NUM, RIB } from './spec.js';
-import { labelSpots, textStrokes, tieSpots, TIE } from './geometry.js';
+import { labelSpots, textStrokes } from './geometry.js';
 import { planSplit, pinSpots, PIN } from './split.js';
 
 const DEG = 180 / Math.PI;
@@ -70,17 +70,6 @@ export function buildStepShape(p, dirs) {
     }
   }
   const labels = p.numbers && dirs.length ? labelSpots(p, g, dirs) : [];
-  const ties = p.ties ? tieSpots(p, g, dirs, labels) : [];
-  if (ties.length) {
-    const inside = r.makeSphere(g.Ro - 1.2);
-    for (const { c } of ties) {
-      const up = unit(Math.abs(c[2]) > 0.999 ? [0, 1, 0] : [0, 0, 1].map((v, k) => v - c[2] * c[k]));
-      const x = cross(up, c), o = c.map((v) => v * g.Ro);
-      const block = plate(r.drawRectangle(TIE.w, TIE.d), o, x, c, -1, TIE.h + 1);
-      const tunnel = plate(r.drawRectangle(TIE.tunnelW, TIE.d + 2), o, x, c, 0.2, TIE.tunnelH);
-      body = body.fuse(block.cut(tunnel).cut(inside.clone()));
-    }
-  }
   if (dirs.length) {
     const before = r.measureVolume(body), reach = (g.a + 2) ** 2 * Math.PI * (p.thick + 2) * dirs.length;
     const placed = (proto) => dirs.map((u) => {

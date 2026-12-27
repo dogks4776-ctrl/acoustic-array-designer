@@ -4,7 +4,7 @@ import Module from 'manifold-3d';
 import init from 'replicad-opencascadejs';
 import * as r from 'replicad';
 import { DEFAULTS, derive, place, check, maxCount, minAngle, sanitize } from '../src/layout.js';
-import { buildArray, buildCoupon, buildStand, buildPosts, toSTL, labelSpots, tieSpots } from '../src/geometry.js';
+import { buildArray, buildCoupon, buildStand, buildPosts, toSTL, labelSpots } from '../src/geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins, PIN } from '../src/split.js';
 import { baseSpec, chamferOf, faceDistance, RIB, STAND, tabSpec } from '../src/spec.js';
 import { zip } from '../src/zip.js';
@@ -82,13 +82,13 @@ for (const count of [60, 143]) {
     assert.ok(r >= b.rb || r <= b.rb - b.tube, 'label under stand ' + s.text);
   }
 }
-// 分割・ピン・輪
+// 分割・ピン
 for (const layout of ['rings', 'fibonacci', 'hex']) for (const split of [2, 4]) for (const extras of [false, true]) for (const count of [60, 143]) {
-  const p = sanitize({ ...DEFAULTS, layout, split, ties: true, base: extras, posts: extras, count });
+  const p = sanitize({ ...DEFAULTS, layout, split, base: extras, posts: extras, count });
   p.count = Math.min(p.count, maxCount(p));
   const dirs = place(p), g = derive(p), plan = planSplit(p, dirs, g), pins = pinSpots(p, dirs, plan, g);
-  const { solid, ties } = buildArray(M, p, dirs, { seg: 32, sphereSeg: 96, numbers: true });
-  assert.equal(solid.decompose().length, 1, 'ties must be attached');
+  const { solid } = buildArray(M, p, dirs, { seg: 32, sphereSeg: 96, numbers: true });
+  assert.equal(solid.decompose().length, 1, 'must be one solid');
   const list = splitSolid(M, solid, plan, pins.pins);
   const pieces = list.map((q) => q.solid.decompose().length);
   const sum = list.reduce((t, q) => t + q.solid.volume(), 0);
@@ -99,12 +99,10 @@ for (const layout of ['rings', 'fibonacci', 'hex']) for (const split of [2, 4]) 
   // ピン穴で減る体積は穴の円柱分とほぼ同じ(スピーカー穴と重ならない)
   const lost = solid.volume() - sum, expect = pins.pins.length * Math.PI * 1.6 ** 2 * 10;
   assert.ok(Math.abs(lost - expect) <= expect * 0.03 + 1, `pin volume ${lost} ${expect}`);
-  console.log('split', layout, split, extras ? 'extras' : 'plain', 'n', dirs.length, 'crossed', plan.crossed.length, 'pins', pins.pins.length, 'empty', pins.empty, 'ties', ties, 'pieces', pieces.join('/'));
+  console.log('split', layout, split, extras ? 'extras' : 'plain', 'n', dirs.length, 'crossed', plan.crossed.length, 'pins', pins.pins.length, 'empty', pins.empty, 'pieces', pieces.join('/'));
   for (const q of list) q.solid.delete();
 }
-{ // 輪は穴にかからない
-  const p = sanitize({ ...DEFAULTS, ties: true }), g = derive(p), dirs = place(p);
-  for (const t of tieSpots(p, g, dirs, labelSpots(p, g, dirs))) for (const u of dirs) assert.ok(Math.acos(u[0]*t.c[0]+u[1]*t.c[1]+u[2]*t.c[2]) * g.Ro > 4.9 + p.wire / 2);
+{
   assert.equal(buildPins(M, 4).decompose().length, 4);
   fs.writeFileSync('dist/t.zip', Buffer.from(await zip([{ name: 'a.stl', data: toSTL(buildPins(M, 2)) }, { name: 'b.txt', data: new TextEncoder().encode('x') }]).arrayBuffer()));
 }
@@ -180,8 +178,8 @@ const toWorld = (u, t, rad, deg) => {
   assert.ok(Math.abs(faceDistance(p, g) - (ledge - p.bodyH)) < 1e-9);
   assert.equal(faceDistance(sanitize({ hole: 'through' }), g), null);
 }
-// STEP: 分割・ピン・輪・番号を含めても、部品の数と体積がSTLと合う
-for (const over of [{ split: 2, ties: true }, { split: 4, ties: true, stepNumbers: true, count: 30 }, { wall: 0.4, chamfer: 1.5, count: 100 }, { wall: 0.2, count: 143 }, { Di: 60, thick: 6, d: 9.9 }, { Di: 200, depth: 100, count: 100 }, { Di: 160, depth: 80, count: 60, ribs: false }, { Di: 300, depth: 150, count: 40 }, { Di: 200, depth: 100, count: 100, layout: 'hex' }]) {
+// STEP: 分割・ピン・番号を含めても、部品の数と体積がSTLと合う
+for (const over of [{ split: 2 }, { split: 4, stepNumbers: true, count: 30 }, { wall: 0.4, chamfer: 1.5, count: 100 }, { wall: 0.2, count: 143 }, { Di: 60, thick: 6, d: 9.9 }, { Di: 200, depth: 100, count: 100 }, { Di: 160, depth: 80, count: 60, ribs: false }, { Di: 300, depth: 150, count: 40 }, { Di: 200, depth: 100, count: 100, layout: 'hex' }]) {
   const p = sanitize({ ...DEFAULTS, ...over });
   p.count = Math.min(p.count, maxCount(p));
   const dirs = place(p), g = derive(p), plan = planSplit(p, dirs, g), pins = pinSpots(p, dirs, plan, g);
@@ -208,7 +206,7 @@ for (const over of [{ split: 2, ties: true }, { split: 4, ties: true, stepNumber
   assert.equal(stand.decompose().length, 1);
   assert.ok(Math.abs(bb.max[0] - bb.min[0] - 2 * (STAND.pegR + STAND.arm / 2)) < 0.01 && Math.abs(bb.max[2] - STAND.height - STAND.pegH) < 0.01);
   for (const [Di, split] of [[50, 1], [80, 4], [120, 2], [160, 1], [160, 4]]) {
-    const p = sanitize({ Di, depth: Di / 2, split, count: 20, standTabs: true, posts: true, ties: true }), g = derive(p), list = place(p);
+    const p = sanitize({ Di, depth: Di / 2, split, count: 20, standTabs: true, posts: true }), g = derive(p), list = place(p);
     assert.ok(check(p, list).ok, `stand check ${Di}`);
     const { solid } = buildArray(M, p, list, { seg: 32, sphereSeg: 128 }), t = tabSpec(p, g);
     assert.equal(solid.decompose().length, 1);
