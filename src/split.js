@@ -27,6 +27,7 @@ export function planSplit(p, dirs, g = derive(p)) {
       score += Math.abs(off) * 0.01;
       // 耳を切る向きは避ける
       if (p.posts && [45, 135].some((az) => Math.abs(((deg - az + 270) % 180) - 90) < 12)) score += 1000;
+      if (p.standTabs && [22.5, 112.5].some((az) => Math.abs(((deg - az + 270) % 180) - 90) < 12)) score += 1000;
       if (!pick || score < pick.score) pick = { n, off, score, deg };
     }
     return pick;

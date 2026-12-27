@@ -2,9 +2,9 @@ import Module from 'manifold-3d';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import stepWorkerCode from 'virtual:step-worker';
 import { DEFAULTS, QUALITY, sanitize, derive, place, check, maxCount } from './layout.js';
-import { buildArray, buildCoupon, buildPosts, labelSpots, toSTL, TIE } from './geometry.js';
+import { buildArray, buildCoupon, buildPosts, buildStand, labelSpots, toSTL, TIE } from './geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins } from './split.js';
-import { lugSpec, faceDistance } from './spec.js';
+import { lugSpec, faceDistance, STAND } from './spec.js';
 import { zip } from './zip.js';
 import { createViewer } from './viewer.js';
 import { groupOf, GROUP_COLORS, groupName } from './groups.js';
@@ -15,7 +15,7 @@ const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist
 const KEY = 'acoustic-array-designer:v1';
 const $ = (id) => document.getElementById(id);
 const form = $('form');
-let p = { ...DEFAULTS }, state, preview, M, viewer, timer, fineTimer, worker, busy = false, tab = 1, focused = null;
+let p = { ...DEFAULTS }, state, preview, M, viewer, timer, fineTimer, worker, busy = false, focused = null;
 
 function load() { try { return sanitize(JSON.parse(localStorage.getItem(KEY))); } catch { return { ...DEFAULTS }; } }
 function store() { try { localStorage.setItem(KEY, JSON.stringify(p)); } catch { /* 保存できない環境では無視 */ } }
@@ -41,6 +41,8 @@ function toggles() {
   for (const e of document.querySelectorAll('.groupOnly')) e.hidden = p.groupMode === 'none';
   for (const e of document.querySelectorAll('.ribOnly')) e.hidden = !p.ribs;
   for (const e of document.querySelectorAll('.numOnly')) e.hidden = !p.numbers;
+  form.elements.namedItem('count').disabled = p.layout === 'tinylev';
+  markDetail();
 }
 
 function download(data, name, type = 'model/stl') {
@@ -59,15 +61,37 @@ function setButtons() {
   $('pdf').disabled = !state.result.ok || busy;
 }
 
-// 手順タブ
-function showTab(n) {
-  tab = n;
-  for (const b of $('tabs').children) b.setAttribute('aria-selected', String(Number(b.dataset.tab) === n));
-  for (const e of document.querySelectorAll('.panel')) e.hidden = Number(e.dataset.panel) !== n;
-  $('prev').hidden = n === 1;
-  $('next').hidden = n === 4;
-  $('next').textContent = `次へ: ${['', '②穴', '③分割・配線', '④出力'][n] ?? ''}`;
-  explain(null);
+// 詳細設定の開閉(次に開いたときも覚えておく)
+function showDetail(open) {
+  $('detail').hidden = !open;
+  $('more').setAttribute('aria-expanded', String(open));
+  markDetail();
+  try { localStorage.setItem(`${KEY}:more`, open ? '1' : ''); } catch { /* 保存できない環境では無視 */ }
+}
+// 隠れている設定が初期値と違うときは、ボタンに出して気づけるようにする
+function markDetail() {
+  const open = !$('detail').hidden;
+  const changed = [...$('detail').querySelectorAll('[name]')].some((el) => p[el.name] !== DEFAULTS[el.name]);
+  $('more').textContent = open ? '詳細設定を閉じる ▲' : `詳細設定 ▼${changed ? '(変更あり)' : ''}`;
+}
+
+// 元に戻す: 入力を確定するたびに、直前の設定を残す
+const history = [];
+let last = '';
+function record() {
+  const now = JSON.stringify(p);
+  if (now === last) return;
+  if (last) history.push(last);
+  if (history.length > 50) history.shift();
+  last = now;
+  $('undo').disabled = !history.length;
+}
+function undo() {
+  const prev = history.pop();
+  if (!prev) return;
+  last = prev;
+  $('undo').disabled = !history.length;
+  apply(sanitize(JSON.parse(prev)), true);
 }
 
 // 選んでいる欄の説明と3D上の強調
@@ -114,6 +138,7 @@ function fixList() {
     const max = maxCount(p, g);
     if (max && (p.count > max || (result.bad.size && p.count !== max))) add(`穴数を最大の${max}個にする`, { count: max });
   }
+  if (p.standTabs && !result.ok && result.errors.some((t) => t.includes('土台'))) add('土台用の突起を外す', { standTabs: false });
   if (p.hole === 'step') {
     if (p.thick - p.pocket < 0.8 - 1e-9) add(`厚さを${p.pocket + 2} mmにする`, { thick: p.pocket + 2 });
     if (p.wire > p.d + p.clearance - 0.8 + 1e-9) { const w = Math.floor((p.d + p.clearance - 1.5) * 2) / 2; add(`端子用の穴径を${w} mmにする`, { wire: w }); }
@@ -240,12 +265,13 @@ function frame(kind) {
   const { g } = state;
   const bb = preview.boundingBox();
   const outR = Math.sqrt(g.Ro ** 2 - g.zRim ** 2) + (p.posts ? 13 : 0);
+  const reach = p.standTabs ? Math.max(outR, STAND.pegR + 8) : outR;
   let lo = bb.min[2], hi = bb.max[2];
   if ($('assembly').checked) hi = 2 * (g.zRim + p.gap / 2) - lo;
-  viewer.frame(Math.hypot(outR, (hi - lo) / 2) * 0.95, (hi + lo) / 2, kind);
+  viewer.frame(Math.hypot(reach, (hi - lo) / 2) * 0.95, (hi + lo) / 2, kind);
 }
 
-function apply(next, reframe) { p = next; fill(); toggles(); update(reframe); }
+function apply(next, reframe) { p = next; record(); fill(); toggles(); update(reframe); }
 
 async function busyRun(label, fn) {
   busy = true; setButtons(); say(label);
@@ -322,10 +348,11 @@ async function main() {
   M.setup();
   viewer = createViewer($('view'));
   apply(load(), true);
-  showTab(1);
-  for (const b of $('tabs').children) b.addEventListener('click', () => showTab(Number(b.dataset.tab)));
-  $('prev').addEventListener('click', () => { showTab(tab - 1); $('form').scrollTop = 0; });
-  $('next').addEventListener('click', () => { showTab(tab + 1); $('form').scrollTop = 0; });
+  let open = false;
+  try { open = !!localStorage.getItem(`${KEY}:more`); } catch { /* 無視 */ }
+  showDetail(open);
+  $('more').addEventListener('click', () => showDetail($('detail').hidden));
+  $('undo').addEventListener('click', undo);
   form.addEventListener('focusin', (e) => { if (e.target.name) explain(e.target.name); });
   // iPadのSafariはチェック欄にフォーカスが移らないので、操作でも説明を出す
   form.addEventListener('change', (e) => { if (e.target.name) explain(e.target.name); });
@@ -334,12 +361,12 @@ async function main() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const old = p; p = read(); toggles();
-      update(['Di', 'depth', 'base', 'posts'].some((k) => old[k] !== p[k]));
+      update(['Di', 'depth', 'base', 'posts', 'standTabs'].some((k) => old[k] !== p[k]));
     }, 250);
   };
   form.addEventListener('input', onEdit);
   // 入力を終えたら、範囲外の値を実際に使う値へ戻す
-  form.addEventListener('change', () => { clearTimeout(timer); const old = p; apply(read(), old.Di !== p.Di); });
+  form.addEventListener('change', () => { clearTimeout(timer); const next = read(); apply(next, ['Di', 'depth', 'standTabs'].some((k) => next[k] !== JSON.parse(last)[k])); });
   form.addEventListener('submit', (e) => e.preventDefault());
   $('cut').addEventListener('change', () => { section(); if ($('cut').checked) frame('side'); });
   $('cutPos').addEventListener('input', section);
@@ -377,6 +404,7 @@ async function main() {
     if (invalidStep()) return say('試験片を作れません: 段の厚さか端子用の穴径を直してください。', 'ng');
     const s = buildCoupon(M, p); say(`保存しました: ${save(toSTL(s), 'fit-test-coupon.stl')}`, 'ok'); s.delete();
   });
+  $('standBtn').addEventListener('click', () => { const s = buildStand(M); say(`保存しました: ${save(toSTL(s), 'stand.stl')}`, 'ok'); s.delete(); });
   $('postsBtn').addEventListener('click', () => { const s = buildPosts(M, p); say(`保存しました: ${save(toSTL(s), `posts_${p.gap}mm_x4.stl`)}`, 'ok'); s.delete(); });
   $('pdf').addEventListener('click', () => busyRun('図面を作成中…', async () => {
     const info = [['最小の壁(内側)', $('minWall').textContent], ['外径 / 高さ', $('size').textContent], ['体積', $('volume').textContent], ['重さ(PLA・中まで詰めた場合)', $('weight').textContent], ['必要な造形サイズ', $('bed').textContent]];

@@ -4,9 +4,9 @@ import Module from 'manifold-3d';
 import init from 'replicad-opencascadejs';
 import * as r from 'replicad';
 import { DEFAULTS, derive, place, check, maxCount, minAngle, sanitize } from '../src/layout.js';
-import { buildArray, buildCoupon, buildPosts, toSTL, labelSpots, tieSpots } from '../src/geometry.js';
+import { buildArray, buildCoupon, buildStand, buildPosts, toSTL, labelSpots, tieSpots } from '../src/geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins, PIN } from '../src/split.js';
-import { baseSpec, chamferOf, faceDistance, RIB } from '../src/spec.js';
+import { baseSpec, chamferOf, faceDistance, RIB, STAND, tabSpec } from '../src/spec.js';
 import { zip } from '../src/zip.js';
 import { groupOf } from '../src/groups.js';
 import { pdf } from '../src/pdf.js';
@@ -194,5 +194,31 @@ for (const over of [{ split: 2, ties: true }, { split: 4, ties: true, stepNumber
   console.log('step parts', JSON.stringify(over), 'solids', solids, 'mesh', mesh.toFixed(0), 'step', vol.toFixed(0));
   assert.equal(solids, p.split + pins.pins.length);
   assert.ok(Math.abs(vol - mesh) / mesh < 0.002, 'step volume');
+}
+// 間隔の自動調整、6・12・18個の並び、土台と突起
+{
+  const far = (p) => Math.max(...place(p).map((u) => (Math.acos(Math.min(1, -u[2])) * 180) / Math.PI));
+  for (const n of [2, 7, 24]) assert.ok(Math.abs(far(sanitize({ count: n })) - 41.2) < 0.5, 'auto spread');
+  assert.ok(far(sanitize({ count: 7, autoGap: false })) < 30);
+  assert.equal(far(sanitize({ count: 60 })), far(sanitize({ count: 60, autoGap: false })));
+  const tiny = sanitize({ layout: 'tinylev' }), dirs = place(tiny);
+  assert.equal(dirs.length, 36);
+  assert.ok(check(tiny, dirs).ok, 'tinylev ok');
+  const stand = buildStand(M), bb = stand.boundingBox();
+  assert.equal(stand.decompose().length, 1);
+  assert.ok(Math.abs(bb.max[0] - bb.min[0] - 2 * (STAND.pegR + STAND.arm / 2)) < 0.01 && Math.abs(bb.max[2] - STAND.height - STAND.pegH) < 0.01);
+  for (const [Di, split] of [[50, 1], [80, 4], [120, 2], [160, 1], [160, 4]]) {
+    const p = sanitize({ Di, depth: Di / 2, split, count: 20, standTabs: true, posts: true, ties: true }), g = derive(p), list = place(p);
+    assert.ok(check(p, list).ok, `stand check ${Di}`);
+    const { solid } = buildArray(M, p, list, { seg: 32, sphereSeg: 128 }), t = tabSpec(p, g);
+    assert.equal(solid.decompose().length, 1);
+    // 土台に載せた位置で、重なりがないこと(円柱と穴の位置が合っていること)
+    const put = solid.rotate([0, 0, -t.azimuths[0]]).translate([0, 0, STAND.height + t.h - g.zRim]);
+    assert.ok(put.intersect(stand).volume() < 0.01, `stand overlap ${Di}`);
+    assert.ok(solid.volume() > buildArray(M, { ...p, standTabs: false }, list, { seg: 32, sphereSeg: 128 }).solid.volume());
+    const shape = buildStepShape(p, list);
+    assert.ok(Math.abs(r.measureVolume(shape) - solid.volume()) / solid.volume() < 0.004, `stand step ${Di}`);
+  }
+  assert.ok(!check(sanitize({ Di: 200, depth: 60, standTabs: true }), []).ok);
 }
 console.log('ALL OK');

@@ -1,6 +1,6 @@
 // manifold による立体生成(プレビューとSTL)
 import { derive } from './layout.js';
-import { sphereHole, holeShape, baseSpec, lugSpec, NUM, RIB } from './spec.js';
+import { sphereHole, holeShape, baseSpec, lugSpec, tabSpec, STAND, NUM, RIB } from './spec.js';
 
 const DEG = 180 / Math.PI;
 
@@ -74,14 +74,15 @@ export function labelSpots(p, g, dirs) {
   const taken = [];
   const stand = p.base ? baseSpec(p, g) : null;
   const lug = p.posts ? lugSpec(p, g) : null;
+  const tab = p.standTabs ? tabSpec(p, g) : null;
   // 台座の柱や耳に隠れる位置には彫らない
   const covered = (c, rad) => {
     const m = rad * g.Ro, x = c[0] * g.Ro, y = c[1] * g.Ro, z = c[2] * g.Ro, rh = Math.hypot(x, y);
     if (stand && z < 0 && rh > stand.rb - stand.tube - m && rh < stand.rb + m) return true;
-    return !!lug && z > lug.zb - m && lug.azimuths.some((az) => {
+    return [lug, tab].some((part) => part && z > part.zb - m && part.azimuths.some((az) => {
       const t = az / DEG;
-      return x * Math.cos(t) + y * Math.sin(t) > 0 && Math.abs(-x * Math.sin(t) + y * Math.cos(t)) < lug.width / 2 + m;
-    });
+      return x * Math.cos(t) + y * Math.sin(t) > 0 && Math.abs(-x * Math.sin(t) + y * Math.cos(t)) < part.width / 2 + m;
+    }));
   };
   return dirs.map((u, i) => {
     const half = [((String(i + 1).length - 1) * NUM.pitch + NUM.w) / 2 + 0.3, NUM.h / 2 + 0.3];
@@ -145,6 +146,7 @@ export function tieSpots(p, g, dirs, labels = []) {
   const outerR = p.hole === 'step' ? p.wire / 2 : g.a;
   const rad = Math.hypot(TIE.w / 2, TIE.d / 2);
   const stand = p.base ? baseSpec(p, g) : null, lug = p.posts ? lugSpec(p, g) : null;
+  const tab = p.standTabs ? tabSpec(p, g) : null;
   const phiTop = Math.acos(Math.min(1, -(g.zRim - rad - 1) / g.Ro));
   const out = [];
   for (let phi = phiTop; phi > 0.2 && out.length < TIE.count; phi -= 2 / g.Ro) {
@@ -159,6 +161,7 @@ export function tieSpots(p, g, dirs, labels = []) {
         if (labels.some((s) => s && dist(s.c) < rad + s.rad * g.Ro)) continue;
         if (stand && rh > stand.rb - stand.tube - rad && rh < stand.rb + stand.flange) continue;
         if (lug && lug.azimuths.some((az) => Math.abs(((psi * DEG - az + 540) % 360) - 180) < 12) && -Math.cos(phi) * g.Ro > lug.zb - rad) continue;
+        if (tab && tab.azimuths.some((az) => Math.abs(((psi * DEG - az + 540) % 360) - 180) < 14) && -Math.cos(phi) * g.Ro > tab.zb - rad) continue;
         if (out.some((o) => dist(o.c) < 2 * rad + 1)) continue;
         out.push({ c, slot: k });
       }
@@ -201,6 +204,15 @@ export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = fal
       const bored = kit.keep(bar.subtract(kit.cyl(l.hole / 2, l.zb - 1, g.zRim + 1, 32, l.rHole, 0)));
       const lug = kit.keep(kit.keep(bored.rotate([0, 0, az])).subtract(inner));
       body = kit.keep(body.add(lug));
+    }
+  }
+  if (p.standTabs) {
+    const t = tabSpec(p, g);
+    for (const az of t.azimuths) {
+      const bar = kit.box(STAND.pegR - t.r0, t.width, t.h, [(t.r0 + STAND.pegR) / 2, 0, t.zb + t.h / 2]);
+      const end = kit.keep(bar.add(kit.cyl(t.width / 2, t.zb, g.zRim, 64, STAND.pegR, 0)));
+      const bored = kit.keep(end.subtract(kit.cyl(STAND.hole / 2, t.zb - 1, g.zRim + 1, 64, STAND.pegR, 0)));
+      body = kit.keep(body.add(kit.keep(kit.keep(bored.rotate([0, 0, az])).subtract(inner))));
     }
   }
   const labels = p.numbers && dirs.length ? labelSpots(p, g, dirs) : [];
@@ -263,6 +275,26 @@ export function buildPosts(M, p, seg = 64) {
     return kit.keep(kit.cyl(6, 0, p.gap, seg, x, 0).subtract(kit.cyl(2.25, -1, p.gap + 1, seg, x, 0)));
   });
   const all = kit.keep(M.Manifold.union(tubes));
+  kit.free(all);
+  return all;
+}
+
+// 使い回す土台: 底が平らなU字を十字に組み、4本の腕の上に円柱を立てる
+export function buildStand(M, seg = 96) {
+  const kit = makeKit(M), S = STAND, end = S.pegR + S.arm / 2;
+  const parts = [kit.box(2 * end, S.arm, S.base, [0, 0, S.base / 2]), kit.box(S.arm, 2 * end, S.base, [0, 0, S.base / 2])];
+  for (const az of [0, 90, 180, 270]) {
+    const turn = (m) => kit.keep(m.rotate([0, 0, az]));
+    parts.push(turn(kit.box(S.arm, S.arm, S.height, [S.pegR, 0, S.height / 2])));
+    // 根元の三角の当て板
+    const x = S.pegR - S.arm / 2;
+    const tri = kit.keep(M.Manifold.extrude([[[x - S.gusset, S.base - 0.1], [x + 0.1, S.base - 0.1], [x + 0.1, S.base + S.gusset]]], S.arm));
+    parts.push(turn(kit.keep(tri.transform([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, S.arm / 2, 0, 1]))));
+    const r = S.pegD / 2;
+    const peg = kit.keep(M.Manifold.revolve([[[0, 0], [r, 0], [r, S.pegH - 1.5], [r - 1.2, S.pegH], [0, S.pegH]]], seg));
+    parts.push(turn(kit.keep(peg.translate([S.pegR, 0, S.height]))));
+  }
+  const all = kit.keep(M.Manifold.union(parts));
   kit.free(all);
   return all;
 }

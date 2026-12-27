@@ -1,7 +1,7 @@
 // OpenCascade(replicad)によるSTEP生成。番号の刻印は含めない
 import * as r from 'replicad';
 import { derive } from './layout.js';
-import { sphereHole, baseSpec, lugSpec, NUM, RIB } from './spec.js';
+import { sphereHole, baseSpec, lugSpec, tabSpec, STAND, NUM, RIB } from './spec.js';
 import { labelSpots, textStrokes, tieSpots, TIE } from './geometry.js';
 import { planSplit, pinSpots, PIN } from './split.js';
 
@@ -56,6 +56,17 @@ export function buildStepShape(p, dirs) {
         .rotate(az, [0, 0, 0], [0, 0, 1])
         .cut(r.makeSphere(g.Ri));
       body = body.fuse(lug);
+    }
+  }
+  if (p.standTabs) {
+    const t = tabSpec(p, g);
+    for (const az of t.azimuths) {
+      const tab = r.makeBox([t.r0, -t.width / 2, t.zb], [STAND.pegR, t.width / 2, g.zRim])
+        .fuse(cyl(t.width / 2, t.zb, g.zRim, STAND.pegR, 0))
+        .cut(cyl(STAND.hole / 2, t.zb - 1, g.zRim + 1, STAND.pegR, 0))
+        .rotate(az, [0, 0, 0], [0, 0, 1])
+        .cut(r.makeSphere(g.Ri));
+      body = body.fuse(tab);
     }
   }
   const labels = p.numbers && dirs.length ? labelSpots(p, g, dirs) : [];

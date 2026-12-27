@@ -10,7 +10,8 @@
 <header>
   <h1>Acoustic Array Designer</h1>
   <div class="actions">
-    <button id="theme" type="button" aria-label="明るい画面と暗い画面を切り替える">暗くする</button>
+    <button type="button" id="undo" disabled>元に戻す</button>
+      <button id="theme" type="button" aria-label="明るい画面と暗い画面を切り替える">暗くする</button>
     <button id="saveJson" type="button">設定を保存</button>
     <label class="btn">設定を読込<input id="loadJson" type="file" accept=".json,application/json" hidden></label>
     <button id="reset" type="button">初期値</button>
@@ -18,36 +19,34 @@
 </header>
 <main>
   <form id="form" autocomplete="off">
-    <div id="tabs" role="tablist">
-      <button type="button" role="tab" id="tab1" data-tab="1">①形</button>
-      <button type="button" role="tab" id="tab2" data-tab="2">②穴</button>
-      <button type="button" role="tab" id="tab3" data-tab="3">③分割<br>・配線</button>
-      <button type="button" role="tab" id="tab4" data-tab="4">④出力</button>
-    </div>
     <p id="help" aria-live="polite">欄を選ぶと、ここに説明が出て、3D上の場所が黄色になります。</p>
-
-    <div class="panel" data-panel="1">
-      <h2>ドームの大きさ</h2>
+    <div class="panel">
+      <label>穴数 <span><input name="count" type="number" step="1" inputmode="numeric">個</span></label>
       <label>半球の内径 <span><input name="Di" type="number" step="1" inputmode="decimal">mm</span></label>
       <label>ドームの深さ <span><input name="depth" type="number" step="1" inputmode="decimal">mm</span></label>
+      <label>スピーカー直径 <span><input name="d" type="number" step="0.1" inputmode="decimal">mm</span></label>
+      <label>配置方式 <span><select name="layout"><option value="rings">同心円リング(おすすめ)</option><option value="fibonacci">らせん</option><option value="hex">六角格子風</option><option value="tinylev">TinyLev型(6・12・18個)</option></select></span></label>
+      <label>分割 <span><select name="split"><option value="1">分割しない</option><option value="2">2分割</option><option value="4">4分割</option></select></span></label>
+      <label class="chk"><input name="standTabs" type="checkbox">土台にはめる突起を付ける</label>
+      <button type="button" id="stl" class="primary wide">STL出力</button>
+      <button type="button" id="couponBtn" class="wide">はめ合い試験片STL</button>
+      <button type="button" id="standBtn" class="wide">土台STL</button>
+      <button type="button" id="pdf" class="primary wide">図面PDF</button>
+      <button type="button" id="more" class="wide" aria-expanded="false" aria-controls="detail">詳細設定 ▼</button>
+    </div>
+    <div class="panel" id="detail" hidden>
+      <h2>ドームと台</h2>
       <label>厚さ <span><input name="thick" type="number" step="0.5" inputmode="decimal">mm</span></label>
-      <h2>台と向かい合わせ</h2>
       <label class="chk"><input name="base" type="checkbox">台座を付ける</label>
       <label class="chk"><input name="posts" type="checkbox">対向用の耳(4か所)を付ける</label>
       <label class="postOnly">支柱の長さ <span><input name="gap" type="number" step="1" inputmode="decimal">mm</span></label>
       <p class="hint postOnly" id="gapHint"></p>
-    </div>
-
-    <div class="panel" data-panel="2">
-      <h2>スピーカー</h2>
-      <label>スピーカー直径 <span><input name="d" type="number" step="0.1" inputmode="decimal">mm</span></label>
+      <button type="button" id="postsBtn" class="postOnly wide">支柱4本STL</button>
+      <h2>穴の並びと形</h2>
       <label class="stepOnly">スピーカー高さ <span><input name="bodyH" type="number" step="0.1" inputmode="decimal">mm</span></label>
       <label>クリアランス <span><input name="clearance" type="number" step="0.05" inputmode="decimal">mm</span></label>
-      <h2>並べ方</h2>
-      <label>穴数 <span><input name="count" type="number" step="1" inputmode="numeric">個</span></label>
-      <label>配置方式 <span><select name="layout"><option value="rings">同心円リング</option><option value="fibonacci">らせん</option><option value="hex">六角格子風</option></select></span></label>
+      <label class="chk"><input name="autoGap" type="checkbox">穴数に合わせて間隔を自動調整</label>
       <label>最小壁厚 <span><input name="wall" type="number" step="0.1" inputmode="decimal">mm</span></label>
-      <h2>穴の形</h2>
       <label>穴の形 <span><select name="hole"><option value="step">段付き穴</option><option value="through">貫通穴</option></select></span></label>
       <label class="stepOnly">穴の深さ <span><input name="pocket" type="number" step="0.5" inputmode="decimal">mm</span></label>
       <label class="stepOnly">端子用の穴径 <span><input name="wire" type="number" step="0.5" inputmode="decimal">mm</span></label>
@@ -55,38 +54,22 @@
       <h2>保持の突起</h2>
       <label class="chk"><input name="ribs" type="checkbox">穴の中に突起を3本付ける</label>
       <label class="ribOnly">締め代 <span><input name="fit" type="number" step="0.05">mm</span></label>
-      <p class="hint ribOnly">締め代を決めるには、④の試験片を先に印刷してください。</p>
-    </div>
-
-    <div class="panel" data-panel="3">
-      <h2>分割して印刷</h2>
-      <label>分割 <span><select name="split"><option value="1">分割しない</option><option value="2">2分割</option><option value="4">4分割</option></select></span></label>
+      <p class="hint ribOnly">締め代を決めるには、試験片を先に印刷してください。</p>
+      <h2>分割と配線</h2>
       <label class="chk splitOnly"><input name="pins" type="checkbox">組み合わせピンの穴を開ける</label>
-      <h2>配線</h2>
       <label class="chk"><input name="ties" type="checkbox">結束バンド用の輪を付ける</label>
       <label class="chk"><input name="numbers" type="checkbox">穴番号を刻印する</label>
       <h2>色分け</h2>
       <label>分け方 <span><select name="groupMode"><option value="none">色分けしない</option><option value="height">高さ(リング)ごと</option><option value="azimuth">方位(向き)ごと</option><option value="number">番号順に等分</option></select></span></label>
       <label class="groupOnly">グループ数 <span><input name="groups" type="number" step="1" min="2" max="8" inputmode="numeric">組</span></label>
       <ul id="legend" class="groupOnly"></ul>
-    </div>
-
-    <div class="panel" data-panel="4">
-      <h2>3Dプリント用</h2>
+      <h2>ほかの出力</h2>
       <label>STLの細かさ <span><select name="quality"><option value="light">軽い</option><option value="std">標準</option><option value="fine">細かい</option><option value="ultra">最高(大きいファイル)</option></select></span></label>
-      <button type="button" id="stl" class="primary wide">STL出力</button>
-      <button type="button" id="couponBtn" class="wide">はめ合い試験片STL</button>
-      <button type="button" id="postsBtn" class="postOnly wide">支柱4本STL</button>
-      <h2>CADで編集する</h2>
       <button type="button" id="step" class="primary wide">STEP出力</button>
       <label class="chk numOnly"><input name="stepNumbers" type="checkbox">STEPにも穴番号を彫る</label>
       <p class="hint">分割・ピン・結束バンドの輪もSTEPに入ります。初回はインターネット接続が必要です(約23 MB)。</p>
-      <h2>図面と表</h2>
-      <button type="button" id="pdf" class="primary wide">図面PDF</button>
       <button type="button" id="csv" class="wide">穴の対応表CSV</button>
     </div>
-
-    <div class="nav"><button type="button" id="prev">戻る</button><button type="button" id="next" class="primary">次へ</button></div>
   </form>
   <section id="stage">
     <div id="canvasWrap">

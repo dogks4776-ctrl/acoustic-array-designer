@@ -69,3 +69,16 @@ export function lugSpec(p, g) {
   const rIn = Math.sqrt(Math.max(0, g.Ro ** 2 - zb ** 2)) - 1.5;
   return { h, zb, width: 14, r0: rIn, r1: rTop + 13, rHole: rTop + 7, hole: 4.5, azimuths: [45, 135, 225, 315] };
 }
+
+// 使い回す土台(床が z=0)。ドームの大きさに関係なく同じ形
+export const STAND = { pegR: 97, pegD: 8, pegH: 10, hole: 8.4, height: 100, arm: 14, base: 10, gusset: 20, maxRim: 88 };
+
+// ドーム側の突起。土台の円柱に上からはめる
+export function tabSpec(p, g) {
+  const h = 6, zb = g.zRim - h;
+  const r0 = Math.sqrt(Math.max(0, g.Ro ** 2 - zb ** 2)) - 1.5;
+  // ドームの一番下と、土台の底の板とのすき間
+  const clearance = STAND.height + h - (g.Ro + g.zRim) - STAND.base;
+  // 対向用の耳(45度ごと)と4分割の面(0・90度)を避けた向き
+  return { h, zb, width: 16, r0, clearance, azimuths: [22.5, 112.5, 202.5, 292.5] };
+}

@@ -16,21 +16,20 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:330px 1fr 250px;grid
 #stage{grid-area:stage;display:flex;flex-direction:column;min-width:0;min-height:0}
 #report{grid-area:report;overflow:auto;padding:10px 12px;background:var(--panel);border-left:1px solid var(--line)}
 #report h2:first-child{margin-top:0}
-#tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;position:sticky;top:0;background:var(--panel);padding:10px 0 8px;z-index:1}
-#tabs button{padding:4px 2px;min-height:56px;font-size:15px;line-height:1.25;font-weight:600}
-#tabs button[aria-selected=true]{background:var(--soft);border:2px solid var(--accent)}
 #help{background:var(--soft);border-radius:10px;padding:8px 10px;margin:4px 0 0;font-size:14px;min-height:4.8em}
-.panel h2:first-child{border-top:0;margin-top:8px}
+.panel h2:first-child{margin-top:14px}
+.panel:not(#detail){padding-top:4px}
+#more{border:2px solid var(--accent);font-weight:600;margin-top:12px}
+#detail{padding-bottom:12px}
 #form label{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0;min-height:44px}
 #form label.chk,.chk{display:flex;justify-content:flex-start;align-items:center;gap:8px;min-height:44px}
 #form span{display:flex;align-items:center;gap:6px;color:var(--sub)}
 input[type=number],select,input[type=text]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:44px}
 input[type=number]{width:92px;text-align:right}
-select{max-width:200px}
+select{max-width:220px}
+select[name=layout]{width:210px;padding-left:4px;padding-right:0}
 input[type=checkbox]{width:22px;height:22px;flex:none}
 .wide{width:100%;margin:4px 0}
-.nav{margin-top:auto;position:sticky;bottom:0;background:var(--panel);display:flex;gap:8px;padding:10px 0}
-.nav button{flex:1}
 #canvasWrap{flex:1;min-height:0;position:relative}
 #view{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 #status{position:absolute;top:8px;left:8px;right:8px;width:fit-content;font-weight:700;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 14px;overflow-wrap:anywhere}
@@ -56,6 +55,5 @@ dt{color:var(--sub);white-space:nowrap}dd{margin:0;text-align:right;font-variant
   main{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);grid-template-areas:"stage stage" "form report"}
   #stage{height:52dvh;position:sticky;top:0;z-index:2;background:var(--bg)}
   #form,#report{overflow:visible}
-  #tabs,.nav{position:static}
 }
 @media (max-width:640px){main{grid-template-columns:minmax(0,1fr);grid-template-areas:"stage" "form" "report"}}

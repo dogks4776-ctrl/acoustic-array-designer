@@ -198,6 +198,7 @@ export function drawPages(M, p, dirs, info) {
       ['球の中心から発音面まで', faceDistance(p, g) === null ? '決まらない(貫通穴)' : `${faceDistance(p, g).toFixed(3)} mm`], ['最小壁厚(指定)', `${p.wall} mm`], ['配置方式', LAYOUTS[p.layout]], ['穴数', `${N} 個`],
       ['分割', p.split === 1 ? 'しない' : `${p.split}分割(ピン ${p.pins ? 'あり' : 'なし'})`], ['結束バンドの輪', p.ties ? 'あり' : 'なし'],
       ['台座 / 対向用の耳', `${p.base ? 'あり' : 'なし'} / ${p.posts ? `あり(支柱 ${p.gap} mm)` : 'なし'}`], ['色分け', GROUP_MODES[p.groupMode]],
+      ['土台にはめる突起', p.standTabs ? 'あり(4か所・穴径8.4 mm)' : 'なし'], ['間隔の自動調整', p.autoGap ? 'オン' : 'オフ'],
       ...info,
     ];
     rows.forEach(([a, b], i) => {

@@ -1,18 +1,22 @@
 // 配置計算と幾何チェック(単位 mm / ラジアン)。球の中心が原点、ドームは下向きの椀。
-import { chamferOf } from './spec.js';
+import { chamferOf, STAND, tabSpec } from './spec.js';
 export const DEFAULTS = {
   d: 9.9, count: 60, Di: 120, depth: 60, thick: 7, pocket: 5, wire: 7,
   clearance: 0.4, wall: 1.2, bodyH: 7.1, layout: 'rings', hole: 'step',
   numbers: true, base: false, posts: false, gap: 20,
   quality: 'std', split: 1, pins: true, ties: false, groupMode: 'none', groups: 4,
   ribs: true, fit: 0.1, chamfer: 0.4, stepNumbers: false,
+  autoGap: true, standTabs: false,
 };
 export const LIMITS = {
   d: [3, 40], count: [1, 600], Di: [40, 300], depth: [8, 150], thick: [2, 20],
   pocket: [1, 18], wire: [1, 30], clearance: [0, 2], wall: [0.4, 10], bodyH: [1, 30], gap: [2, 300], groups: [2, 8], fit: [-0.2, 0.3], chamfer: [0, 1.5],
 };
 export const QUALITY = { light: [32, 128], std: [64, 256], fine: [128, 384], ultra: [256, 640] }; // [穴の分割数, 球の分割数]
-export const LAYOUTS = { rings: '同心円リング', fibonacci: 'らせん(フィボナッチ)', hex: '六角格子風' };
+export const LAYOUTS = { rings: '同心円リング', fibonacci: 'らせん(フィボナッチ)', hex: '六角格子風', tinylev: 'TinyLev型(6・12・18個)' };
+// 自動調整で、一番外の穴が来る角度(底の中心から)。研究の装置の開き角(約41〜50度)を目安にした値
+export const AUTO_ANGLE = (41.2 * Math.PI) / 180;
+export const TINYLEV = [6, 12, 18];
 
 export function sanitize(input) {
   const p = { ...DEFAULTS };
@@ -29,7 +33,7 @@ export function sanitize(input) {
     else if (k === 'groupMode' && ['none', 'height', 'azimuth', 'number'].includes(v)) p[k] = v;
     else if (k === 'split' && [1, 2, 4].includes(Number(v))) p[k] = Number(v);
   }
-  p.count = Math.round(p.count);
+  p.count = p.layout === 'tinylev' ? 36 : Math.round(p.count);
   p.groups = Math.round(p.groups);
   return p;
 }
@@ -90,6 +94,48 @@ function rings(g, limit) {
     }
   }
   return out;
+}
+
+// 6・12・18個の3重リング。分割の面をなるべく避ける向きに回す
+// リング内の隣どうしも最小の壁厚を守れる間隔まで、少しずつ広げる
+function tinylev(g) {
+  let out = [];
+  for (let pitch = g.spacing; pitch < g.spacing * 1.5; pitch += 0.002) {
+    out = tinylevAt(g, pitch);
+    if (minAngle(out) >= g.spacing - 1e-9) break;
+  }
+  return out;
+}
+
+function tinylevAt(g, pitch) {
+  const out = [];
+  TINYLEV.forEach((n, k) => {
+    const phi = (k + 1) * pitch;
+    if (phi > g.phiMax + 1e-12) return;
+    let ring;
+    for (let turn = 0; turn < 24; turn++) {
+      const base = (2 * Math.PI * turn) / (n * 24) + (k === 1 ? Math.PI / n : 0);
+      const list = Array.from({ length: n }, (_, i) => dirOf(phi, base + (2 * Math.PI * i) / n));
+      ring ??= list;
+      if (list.every((u) => clearOfPlanes(g, u))) { ring = list; break; }
+    }
+    out.push(...ring);
+  });
+  return out;
+}
+
+// 穴が少ないとき、外側が目安の角度に来るまで間隔を広げる。入りきらないときは詰めたまま
+export function autoSpacing(p, g = derive(p)) {
+  if (!p.autoGap || (p.layout !== 'rings' && p.layout !== 'hex') || p.count < 2 || g.phiMax < 0) return g.spacing;
+  const make = p.layout === 'rings' ? rings : hex;
+  const limit = Math.min(AUTO_ANGLE, g.phiMax);
+  const fits = (s) => {
+    const list = make({ ...g, spacing: s }, p.count);
+    return list.length === p.count && list.every((u) => Math.acos(Math.min(1, -u[2])) <= limit + 1e-9);
+  };
+  if (!fits(g.spacing)) return g.spacing;
+  for (let s = limit * 2; s > g.spacing; s -= 0.004) if (fits(s)) return s;
+  return g.spacing;
 }
 
 function fibonacciAll(g, n) {
@@ -172,13 +218,16 @@ export function maxCount(p, g = derive(p)) {
   if (g.phiMax < 0) return 0;
   if (p.layout === 'rings') return rings(g, 1e9).length;
   if (p.layout === 'hex') return hex(g, 1e9).length;
+  if (p.layout === 'tinylev') return tinylev(g).length;
   // らせんは個数で全体の配置が変わるので、干渉しない最大の数を上から探す
   return fibonacciAll(g, fibonacciLimit(g)).filter((u) => clearOfPlanes(g, u)).length;
 }
 
 export function place(p, g = derive(p)) {
-  if (p.layout === 'rings') return rings(g, p.count);
-  if (p.layout === 'hex') return hex(g, p.count);
+  if (p.layout === 'tinylev') return tinylev(g);
+  const wide = { ...g, spacing: autoSpacing(p, g) };
+  if (p.layout === 'rings') return rings(wide, p.count);
+  if (p.layout === 'hex') return hex(wide, p.count);
   return fibonacci(g, p.count);
 }
 
@@ -211,6 +260,15 @@ export function check(p, dirs, g = derive(p)) {
   const chamfer = chamferOf(p);
   if (p.chamfer > chamfer + 1e-9) warnings.push(`壁が薄くならないように、面取りは${chamfer.toFixed(2)} mmにしています。`);
   if (p.ribs && (p.d - p.fit) / 2 >= (p.d + p.clearance) / 2 - 0.02) warnings.push('クリアランスと締め代がどちらもほぼ0のため、突起は付きません。');
+  if (autoSpacing(p, g) > g.spacing + 0.005) warnings.push('穴が少ないので、間隔を自動で広げています。');
+  if (p.layout === 'tinylev' && dirs.length < 36) errors.push('6・12・18個の並びが入りきりません。内径か深さを大きくしてください。');
+  if (p.standTabs) {
+    if (Math.sqrt(g.Ro ** 2 - g.zRim ** 2) > STAND.maxRim) errors.push('ドームが大きすぎて土台に載りません(内径160 mmまで)。');
+    const gap = tabSpec(p, g).clearance;
+    if (gap < 20) warnings.push(gap > 0 ? `土台の底まで約${gap.toFixed(0)} mmしかありません。配線が通るか確認してください。` : '土台の底にドームが当たります。深さを浅くしてください。');
+    if (gap <= 0) errors.push('土台の底にドームが当たります。');
+    if (p.base) warnings.push('台座と土台用の突起は、両方は使いません。土台を使うときは台座を外してください。');
+  }
   if (p.split > 1) warnings.push(p.layout === 'rings' ? '分割の面を避けるため、底の中央の穴を置かない配置にしています。' : '分割の面を避けるため、切る面の近くには穴を置いていません。');
   if (p.hole === 'through') warnings.push('貫通穴では奥行き方向の止まりがないため、本体どうしの接触は調べません。');
   return { errors, warnings, bad, minWall, ok: errors.length === 0 };
