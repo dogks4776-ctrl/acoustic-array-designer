@@ -11,22 +11,55 @@
   <h1>Acoustic Array Designer</h1>
   <div class="actions">
     <button type="button" id="undo" disabled>元に戻す</button>
-      <button id="theme" type="button" aria-label="明るい画面と暗い画面を切り替える">暗くする</button>
-    <button id="saveJson" type="button">設定を保存</button>
-    <label class="btn">設定を読込<input id="loadJson" type="file" accept=".json,application/json" hidden></label>
-    <button id="reset" type="button">初期値</button>
+    <button type="button" id="theme" aria-label="明るい画面と暗い画面を切り替える">暗くする</button>
+    <button type="button" id="viewBtn" aria-expanded="false" aria-controls="section">表示</button>
+    <button type="button" id="menuBtn" aria-expanded="false" aria-controls="menu">メニュー</button>
   </div>
 </header>
 <main>
+  <section id="stage">
+    <div id="canvasWrap"><canvas id="view" aria-label="3Dプレビュー"></canvas></div>
+    <button type="button" id="status" aria-live="polite" aria-controls="report" aria-expanded="false" title="くわしい情報を開く"></button>
+  </section>
+  <div id="section" class="pop" hidden>
+      <button id="side" type="button">正面</button><button id="top" type="button">真上</button><button id="iso" type="button">斜め</button>
+      <label class="chk"><input id="dims" type="checkbox">寸法線</label>
+      <label class="chk" id="standViewLabel" hidden><input id="standView" type="checkbox" autocomplete="off">土台</label>
+      <label class="chk"><input id="assembly" type="checkbox">2枚の組立</label>
+      <label class="chk"><input id="cut" type="checkbox">断面</label>
+      <input id="cutPos" type="range" min="-100" max="100" value="0" aria-label="断面の位置">
+      <output id="cutOut">中央</output>
+  </div>
+  <div id="menu" class="pop" hidden>
+    <button type="button" id="saveJson">設定を保存</button>
+    <label class="btn">設定を読込<input id="loadJson" type="file" accept=".json,application/json" hidden></label>
+    <button type="button" id="reset">初期値</button>
+  </div>
   <form id="form" autocomplete="off">
-    <p id="help" aria-live="polite">欄を選ぶと、ここに説明が出て、3D上の場所が黄色になります。</p>
-    <div class="panel">
-      <div class="count"><span id="countLabel">穴数</span> <span><button type="button" class="stepper" data-step="-1" aria-label="穴を1個減らす">−</button><input name="count" type="number" step="1" inputmode="numeric" aria-labelledby="countLabel"><button type="button" class="stepper" data-step="1" aria-label="穴を1個増やす">＋</button>個</span></div>
-      <label>配置方式 <span><select name="layout"><option value="rings">同心円リング(おすすめ)</option><option value="fibonacci">らせん</option><option value="hex">六角格子風</option><option value="tinylev">TinyLev型(6・12・18個)</option></select></span></label>
-      <button type="button" id="stl" class="primary wide">STL出力</button>
-      <button type="button" id="more" class="wide" aria-expanded="false" aria-controls="detail">詳細設定 ▼</button>
+    <div id="bar">
+      <div class="count">
+        <button type="button" class="stepper" data-step="-1" aria-label="穴を1個減らす">−</button>
+        <span class="num"><input name="count" type="number" step="1" inputmode="numeric" aria-labelledby="countLabel"><span id="countLabel">穴数</span></span>
+        <button type="button" class="stepper" data-step="1" aria-label="穴を1個増やす">＋</button>
+      </div>
+      <div class="layouts">
+        <span class="cap">配置方式</span>
+        <div class="seg" role="group" aria-label="配置方式">
+          <button type="button" data-layout="rings">リング<small>おすすめ</small></button>
+          <button type="button" data-layout="fibonacci">らせん</button>
+          <button type="button" data-layout="hex">六角</button>
+          <button type="button" data-layout="tinylev">TinyLev</button>
+        </div>
+        <select name="layout" hidden><option value="rings">同心円リング</option><option value="fibonacci">らせん</option><option value="hex">六角格子風</option><option value="tinylev">TinyLev型(6・12・18個)</option></select>
+      </div>
+      <div class="go">
+        <button type="button" id="stl" class="primary">STL出力</button>
+        <button type="button" id="more" aria-expanded="false" aria-controls="detail">詳細設定</button>
+      </div>
     </div>
-    <div class="panel" id="detail" hidden>
+    <div class="panel drawer left" id="detail" hidden>
+      <div class="drawerHead"><strong>詳細設定</strong><button type="button" data-close="detail">閉じる</button></div>
+      <p id="help" aria-live="polite">欄を選ぶと、ここに説明が出て、3D上の場所が黄色になります。</p>
       <h2>大きさと分割</h2>
       <label>半球の内径 <span><input name="Di" type="number" step="1" inputmode="decimal">mm</span></label>
       <label>ドームの深さ <span><input name="depth" type="number" step="1" inputmode="decimal">mm</span></label>
@@ -76,22 +109,8 @@
       <button type="button" id="csv" class="wide">穴の対応表CSV</button>
     </div>
   </form>
-  <section id="stage">
-    <div id="canvasWrap">
-      <canvas id="view" aria-label="3Dプレビュー"></canvas>
-      <div id="status" role="status"></div>
-    </div>
-    <div id="section">
-      <button id="side" type="button">正面</button><button id="top" type="button">真上</button><button id="iso" type="button">斜め</button>
-      <label class="chk"><input id="dims" type="checkbox">寸法線</label>
-      <label class="chk" id="standViewLabel" hidden><input id="standView" type="checkbox" autocomplete="off">土台</label>
-      <label class="chk"><input id="assembly" type="checkbox">2枚の組立</label>
-      <label class="chk"><input id="cut" type="checkbox">断面</label>
-      <input id="cutPos" type="range" min="-100" max="100" value="0" aria-label="断面の位置">
-      <output id="cutOut">中央</output>
-    </div>
-  </section>
-  <aside id="report">
+  <aside id="report" class="drawer right" hidden>
+    <div class="drawerHead"><strong>くわしい情報</strong><button type="button" data-close="report">閉じる</button></div>
     <dl>
       <dt>配置した穴</dt><dd id="nHoles"></dd>
       <dt>最大数</dt><dd id="nMax"></dd>

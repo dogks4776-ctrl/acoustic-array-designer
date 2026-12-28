@@ -15,7 +15,7 @@ const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist
 const KEY = 'acoustic-array-designer:v1';
 const $ = (id) => document.getElementById(id);
 const form = $('form');
-let standHeight = 0, tips = [];
+let standHeight = 0, tips = [], holesKey = '';
 let p = { ...DEFAULTS }, state, preview, M, viewer, timer, fineTimer, worker, busy = false, focused = null;
 
 function load() { try { return sanitize(JSON.parse(localStorage.getItem(KEY))); } catch { return { ...DEFAULTS }; } }
@@ -43,6 +43,7 @@ function toggles() {
   for (const e of document.querySelectorAll('.ribOnly')) e.hidden = !p.ribs;
   for (const e of document.querySelectorAll('.numOnly')) e.hidden = !p.numbers;
   form.elements.namedItem('count').disabled = p.layout === 'tinylev';
+  for (const b of document.querySelectorAll('[data-layout]')) b.setAttribute('aria-pressed', String(b.dataset.layout === p.layout));
   for (const b of document.querySelectorAll('.stepper')) b.disabled = p.layout === 'tinylev';
   markDetail();
 }
@@ -63,10 +64,28 @@ function setButtons() {
   $('pdf').disabled = !state.result.ok || busy;
 }
 
+// 左右の引き出し。狭い画面では片方だけ開く
+function setDrawer(id, open) {
+  $(id).hidden = !open;
+  if (open && innerWidth < 900) $(id === 'detail' ? 'report' : 'detail').hidden = true;
+  const left = !$('detail').hidden, right = !$('report').hidden;
+  document.querySelector('main').classList.toggle('openLeft', left);
+  document.querySelector('main').classList.toggle('openRight', right);
+  $('more').setAttribute('aria-expanded', String(left));
+  $('status').setAttribute('aria-expanded', String(right));
+  if (!left && focused) explain('');
+}
+// 右上の「表示」「メニュー」
+function setPop(id) {
+  for (const [pop, btn] of [['section', 'viewBtn'], ['menu', 'menuBtn']]) {
+    $(pop).hidden = pop !== id;
+    $(btn).setAttribute('aria-expanded', String(pop === id));
+  }
+}
+
 // 詳細設定の開閉(次に開いたときも覚えておく)
 function showDetail(open) {
-  $('detail').hidden = !open;
-  $('more').setAttribute('aria-expanded', String(open));
+  setDrawer('detail', open);
   markDetail();
   try { localStorage.setItem(`${KEY}:more`, open ? '1' : ''); } catch { /* 保存できない環境では無視 */ }
 }
@@ -74,7 +93,7 @@ function showDetail(open) {
 function markDetail() {
   const open = !$('detail').hidden;
   const changed = [...$('detail').querySelectorAll('[name]')].some((el) => p[el.name] !== DEFAULTS[el.name]);
-  $('more').textContent = open ? '詳細設定を閉じる ▲' : `詳細設定 ▼${changed ? '(変更あり)' : ''}`;
+  $('more').textContent = open ? '詳細設定を閉じる' : `詳細設定${changed ? '(変更あり)' : ''}`;
 }
 
 // 元に戻す: 入力を確定するたびに、直前の設定を残す
@@ -266,6 +285,10 @@ function update(reframe = false) {
       viewer.setMarks([...result.bad].map((i) => dirs[i]), g.a * 0.92, g.Ri - 2, g.Ro + 2);
       section();
       if (reframe) frame('iso');
+      // 穴の数や配置を変えたら、穴の場所を光らせる
+      const key = `${p.layout}|${dirs.length}`;
+      if (holesKey && key !== holesKey && !calm() && !$('cut').checked && p.split === 1) viewer.flash(dirs, g.a * 1.15, g.Ri - 0.6);
+      holesKey = key;
       refine();
     } catch (e) {
       console.error(e);
@@ -281,18 +304,33 @@ function update(reframe = false) {
   store();
 }
 
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// 起動したとき、ドームを下から順に作り上げる
+function intro() {
+  if (calm() || !preview) return;
+  viewer.grow(preview.boundingBox().min[2], preview.boundingBox().max[2], state.g.Ro, 0); // 最初は隠す
+  setTimeout(() => {
+    clearTimeout(fineTimer);
+    fine(); // 途中で止まらないように、先に細かい形を作る
+    frame('iso');
+    const bb = preview.boundingBox();
+    viewer.grow(bb.min[2], bb.max[2], state.g.Ro, 2200);
+  }, 120);
+}
+
 // 操作が止まったら、画面の形だけを細かく作り直す
 function refine() {
   clearTimeout(fineTimer);
-  fineTimer = setTimeout(() => {
-    if (busy || invalidStep()) return;
-    try {
-      const seg = state.dirs.length > 200 ? 48 : 64;
-      const built = buildArray(M, p, state.dirs, { seg, sphereSeg: 192, numbers: false });
-      preview?.delete(); preview = built.solid;
-      section();
-    } catch (e) { console.error(e); /* 作れないときは粗い形のまま */ }
-  }, 700);
+  fineTimer = setTimeout(fine, 700);
+}
+function fine() {
+  if (busy || invalidStep()) return;
+  try {
+    const seg = state.dirs.length > 200 ? 48 : 64;
+    const built = buildArray(M, p, state.dirs, { seg, sphereSeg: 192, numbers: false });
+    preview?.delete(); preview = built.solid;
+    section();
+  } catch (e) { console.error(e); /* 作れないときは粗い形のまま */ }
 }
 
 function frame(kind) {
@@ -387,9 +425,9 @@ async function main() {
   showDetail(open);
   $('more').addEventListener('click', () => showDetail($('detail').hidden));
   $('undo').addEventListener('click', undo);
-  form.addEventListener('focusin', (e) => { if (e.target.name) explain(e.target.name); });
+  form.addEventListener('focusin', (e) => { if (e.target.name && $('detail').contains(e.target)) explain(e.target.name); });
   // iPadのSafariはチェック欄にフォーカスが移らないので、操作でも説明を出す
-  form.addEventListener('change', (e) => { if (e.target.name) explain(e.target.name); });
+  form.addEventListener('change', (e) => { if (e.target.name && $('detail').contains(e.target)) explain(e.target.name); });
 
   const onEdit = () => {
     clearTimeout(timer);
@@ -410,6 +448,29 @@ async function main() {
       el.dispatchEvent(new Event('change', { bubbles: true }));
     });
   }
+  // 配置方式のボタン(隠した選択欄に反映して、入力と同じ扱いにする)
+  for (const b of document.querySelectorAll('[data-layout]')) {
+    b.addEventListener('click', () => {
+      const el = form.elements.namedItem('layout');
+      el.value = b.dataset.layout;
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  $('status').addEventListener('click', () => setDrawer('report', $('report').hidden));
+  for (const b of document.querySelectorAll('[data-close]')) {
+    b.addEventListener('click', () => (b.dataset.close === 'detail' ? showDetail(false) : setDrawer('report', false)));
+  }
+  $('viewBtn').addEventListener('click', () => setPop($('section').hidden ? 'section' : ''));
+  $('menuBtn').addEventListener('click', () => setPop($('menu').hidden ? 'menu' : ''));
+  $('view').addEventListener('pointerdown', () => setPop(''));
+  $('menu').addEventListener('click', (e) => { if (e.target.tagName === 'BUTTON') setPop(''); });
+  $('loadJson').addEventListener('change', () => setPop(''));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') setPop(''); });
+  // 下の帯の高さに合わせて、3Dの表示範囲を決める
+  const fit = () => document.querySelector('main').style.setProperty('--barh', `${$('bar').offsetHeight + 16}px`);
+  new ResizeObserver(fit).observe($('bar'));
+  fit();
+  intro();
   $('cut').addEventListener('change', () => { section(); if ($('cut').checked) frame('side'); });
   $('cutPos').addEventListener('input', section);
   $('dims').addEventListener('change', section);

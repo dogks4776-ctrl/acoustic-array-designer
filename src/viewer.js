@@ -4,6 +4,7 @@ import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.j
 
 export function createViewer(canvas) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.localClippingEnabled = true;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 'ontouchstart' in window ? 1.5 : 2));
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(35, 1, 1, 5000);
@@ -71,10 +72,61 @@ export function createViewer(canvas) {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false);
-    camera.aspect = w / h; camera.updateProjectionMatrix(); render();
+    // 幅が狭くなったら(引き出しを開いたとき等)カメラを引いて、左右が切れないようにする
+    const k = Math.min(1, camera.aspect) / Math.min(1, w / h);
+    camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
+    camera.aspect = w / h; camera.updateProjectionMatrix(); controls.update(); render();
   }).observe(canvas);
+  // 時間に沿った動き。step(0〜1)を呼び、終わったら done
+  const tween = (ms, step, done) => {
+    let start, stopped = false;
+    const tick = (now) => {
+      if (stopped) return;
+      start ??= now;
+      const t = Math.min(1, (now - start) / ms);
+      step(t); renderer.render(scene, camera);
+      if (t < 1) requestAnimationFrame(tick); else done();
+    };
+    requestAnimationFrame(tick);
+    return () => { stopped = true; done(); };
+  };
+  let stopGrow, stopFlash;
   let radius = 80, center = new THREE.Vector3();
   return {
+    // ドームを下から順に作り上げる。ms が 0 なら全部隠すだけ
+    grow(z0, z1, Ro, ms) {
+      stopGrow?.(); stopGrow = undefined;
+      const plane = new THREE.Plane(new THREE.Vector3(0, 0, -1), z0 - 0.1);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1, 0.012, 8, 128), new THREE.MeshBasicMaterial({ color: 0x4fc3ff, transparent: true }));
+      material.clippingPlanes = [plane]; material.side = THREE.DoubleSide; material.needsUpdate = true;
+      const done = () => {
+        material.clippingPlanes = null; material.side = THREE.FrontSide; material.needsUpdate = true;
+        scene.remove(ring); ring.geometry.dispose(); ring.material.dispose();
+        render();
+      };
+      if (!ms) { stopGrow = done; render(); return; }
+      scene.add(ring);
+      stopGrow = tween(ms, (t) => {
+        const z = z0 + (z1 - z0) * (1 - (1 - t) ** 2); // 最後はゆっくり
+        plane.constant = z;
+        const r = Math.sqrt(Math.max(0, Ro * Ro - z * z));
+        ring.visible = r > 1; ring.scale.set(r, r, r); ring.position.z = z;
+      }, done);
+    },
+    // 穴の場所を一瞬光らせる
+    flash(dirs, rad, dist) {
+      stopFlash?.();
+      const group = new THREE.Group(), geo = new THREE.CircleGeometry(rad, 24);
+      const mat = new THREE.MeshBasicMaterial({ color: 0x4fc3ff, transparent: true, side: THREE.DoubleSide, depthWrite: false });
+      for (const u of dirs) {
+        const m = new THREE.Mesh(geo, mat), dir = new THREE.Vector3(...u);
+        m.position.copy(dir).multiplyScalar(dist);
+        m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().negate());
+        group.add(m);
+      }
+      scene.add(group);
+      stopFlash = tween(700, (t) => { mat.opacity = 0.95 * (1 - t) ** 1.5; }, () => { scene.remove(group); geo.dispose(); mat.dispose(); render(); });
+    },
     setSolid(solid) {
       empty(parts);
       mesh.visible = true;
