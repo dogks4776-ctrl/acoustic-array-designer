@@ -2,9 +2,9 @@ import Module from 'manifold-3d';
 import manifoldWasm from 'manifold-3d/manifold.wasm';
 import stepWorkerCode from 'virtual:step-worker';
 import { DEFAULTS, QUALITY, sanitize, derive, place, check, maxCount } from './layout.js';
-import { buildArray, buildCoupon, buildPosts, buildStand, labelSpots, toSTL } from './geometry.js';
+import { buildArray, buildCoupon, buildPosts, buildStand, buildStandCoupon, labelSpots, toSTL } from './geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins } from './split.js';
-import { lugSpec, faceDistance, STAND } from './spec.js';
+import { lugSpec, faceDistance, standZ, STAND } from './spec.js';
 import { zip } from './zip.js';
 import { createViewer } from './viewer.js';
 import { groupOf, GROUP_COLORS, groupName } from './groups.js';
@@ -15,6 +15,7 @@ const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist
 const KEY = 'acoustic-array-designer:v1';
 const $ = (id) => document.getElementById(id);
 const form = $('form');
+let standHeight = 0, tips = [];
 let p = { ...DEFAULTS }, state, preview, M, viewer, timer, fineTimer, worker, busy = false, focused = null;
 
 function load() { try { return sanitize(JSON.parse(localStorage.getItem(KEY))); } catch { return { ...DEFAULTS }; } }
@@ -170,6 +171,7 @@ function section() {
     list.forEach((x) => x.solid.delete());
   } else viewer.setSolid(preview);
   viewer.showMarks(!on);
+  showStand();
   paintGroups();
   viewer.showGroups(!on);
   const l = lugSpec(p, g);
@@ -184,9 +186,39 @@ function section() {
   highlight();
 }
 
+// 土台はドームを切ったり分けたりしていないときに表示する
+const standShown = () => p.standTabs && $('standView').checked && !$('cut').checked && (p.split === 1 || $('assembly').checked);
+function showStand() {
+  $('standViewLabel').hidden = !p.standTabs;
+  if (!standShown()) return viewer.setStand(null, null);
+  let solid = null;
+  if (standHeight !== p.standH) { solid = buildStand(M, p.standH, 48); standHeight = p.standH; }
+  // 突起(22.5度)の向きに円柱を合わせる
+  viewer.setStand(solid, standZ(p, state.g), Math.PI / 8);
+  solid?.delete();
+}
+
 function sizeOf(solid) {
   const bb = solid.boundingBox();
   return bb.max.map((v, k) => v - bb.min[k]);
+}
+
+// 右の欄と図面PDFに出す、置き方の案内
+function printTips(solid) {
+  const out = [];
+  if (p.split > 1) out.push('分割した部品は、置き方とサポートをスライサーで確認してください。');
+  else if (p.base) out.push('ドーム: 台座を下にして置きます。外側の丸い面の下にサポートが必要になる見込みです。');
+  else out.push(`ドーム: ふちを下にして伏せて置きます。${p.standTabs ? '突起が造形台に平らに付きます。' : ''}内側にサポートが必要になる見込みです。`);
+  if (p.standTabs) {
+    if (p.split === 1) {
+      const turned = solid.rotate([0, 0, 22.5]), [x, y] = sizeOf(turned);
+      turned.delete();
+      out.push(`ドームを22.5度回して突起を斜めに向けると、造形台は約 ${Math.ceil(Math.max(x, y))} mm角で足ります。`);
+    }
+    const side = Math.ceil((2 * STAND.pegR + STAND.arm * 2) * Math.SQRT1_2);
+    out.push(`土台: STLは45度回した向きで出ます。約 ${side} mm角、高さ ${p.standH + STAND.pegH} mmで、立てたまま印刷します。サポートは要らない見込みです。`);
+  }
+  return out;
 }
 
 function update(reframe = false) {
@@ -228,6 +260,8 @@ function update(reframe = false) {
         list.forEach((q) => q.solid.delete());
       }
       $('bed').textContent = bed.map((v) => Math.ceil(v)).join(' × ') + ' mm';
+      tips = printTips(preview);
+      $('tips').replaceChildren(...tips.map((t) => Object.assign(document.createElement('li'), { textContent: t })));
       viewer.setMarks([...result.bad].map((i) => dirs[i]), g.a * 0.92, g.Ri - 2, g.Ro + 2);
       section();
       if (reframe) frame('iso');
@@ -265,7 +299,7 @@ function frame(kind) {
   const bb = preview.boundingBox();
   const outR = Math.sqrt(g.Ro ** 2 - g.zRim ** 2) + (p.posts ? 13 : 0);
   const reach = p.standTabs ? Math.max(outR, STAND.pegR + 8) : outR;
-  let lo = bb.min[2], hi = bb.max[2];
+  let lo = standShown() ? Math.min(bb.min[2], standZ(p, g)) : bb.min[2], hi = bb.max[2];
   if ($('assembly').checked) hi = 2 * (g.zRim + p.gap / 2) - lo;
   viewer.frame(Math.hypot(reach, (hi - lo) / 2) * 0.95, (hi + lo) / 2, kind);
 }
@@ -360,16 +394,17 @@ async function main() {
     clearTimeout(timer);
     timer = setTimeout(() => {
       const old = p; p = read(); toggles();
-      update(['Di', 'depth', 'base', 'posts', 'standTabs'].some((k) => old[k] !== p[k]));
+      update(['Di', 'depth', 'base', 'posts', 'standTabs', 'standH'].some((k) => old[k] !== p[k]));
     }, 250);
   };
   form.addEventListener('input', onEdit);
   // 入力を終えたら、範囲外の値を実際に使う値へ戻す
-  form.addEventListener('change', () => { clearTimeout(timer); const next = read(); apply(next, ['Di', 'depth', 'standTabs'].some((k) => next[k] !== JSON.parse(last)[k])); });
+  form.addEventListener('change', () => { clearTimeout(timer); const next = read(); apply(next, ['Di', 'depth', 'standTabs', 'standH'].some((k) => next[k] !== JSON.parse(last)[k])); });
   form.addEventListener('submit', (e) => e.preventDefault());
   $('cut').addEventListener('change', () => { section(); if ($('cut').checked) frame('side'); });
   $('cutPos').addEventListener('input', section);
   $('dims').addEventListener('change', section);
+  $('standView').addEventListener('change', () => { section(); frame('iso'); });
   $('assembly').addEventListener('change', () => { section(); frame('iso'); });
   $('theme').addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
@@ -403,11 +438,17 @@ async function main() {
     if (invalidStep()) return say('試験片を作れません: 段の厚さか端子用の穴径を直してください。', 'ng');
     const s = buildCoupon(M, p); say(`保存しました: ${save(toSTL(s), 'fit-test-coupon.stl')}`, 'ok'); s.delete();
   });
-  $('standBtn').addEventListener('click', () => { const s = buildStand(M); say(`保存しました: ${save(toSTL(s), 'stand.stl')}`, 'ok'); s.delete(); });
+  $('standBtn').addEventListener('click', () => {
+    // 45度回すと、小さめの造形台にも入る
+    const s = buildStand(M, p.standH), turned = s.rotate([0, 0, 45]);
+    say(`保存しました: ${save(toSTL(turned), `stand_h${p.standH}.stl`)}`, 'ok');
+    turned.delete(); s.delete();
+  });
+  $('standCoupon').addEventListener('click', () => { const s = buildStandCoupon(M); say(`保存しました: ${save(toSTL(s), 'stand-test-coupon.stl')}`, 'ok'); s.delete(); });
   $('postsBtn').addEventListener('click', () => { const s = buildPosts(M, p); say(`保存しました: ${save(toSTL(s), `posts_${p.gap}mm_x4.stl`)}`, 'ok'); s.delete(); });
   $('pdf').addEventListener('click', () => busyRun('図面を作成中…', async () => {
     const info = [['最小の壁(内側)', $('minWall').textContent], ['外径 / 高さ', $('size').textContent], ['体積', $('volume').textContent], ['重さ(PLA・中まで詰めた場合)', $('weight').textContent], ['必要な造形サイズ', $('bed').textContent]];
-    return save(await drawingPDF(M, p, state.dirs, info), `${fileBase()}_drawing.pdf`);
+    return save(await drawingPDF(M, p, state.dirs, info, tips), `${fileBase()}_drawing.pdf`);
   }));
   $('csv').addEventListener('click', () => {
     const { g, dirs } = state;

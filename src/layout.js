@@ -1,16 +1,16 @@
 // 配置計算と幾何チェック(単位 mm / ラジアン)。球の中心が原点、ドームは下向きの椀。
-import { chamferOf, STAND, tabSpec } from './spec.js';
+import { chamferOf, STAND, tabSpec, PEG_HOLES } from './spec.js';
 export const DEFAULTS = {
   d: 9.9, count: 60, Di: 120, depth: 60, thick: 7, pocket: 5, wire: 7,
   clearance: 0.4, wall: 1.2, bodyH: 7.1, layout: 'rings', hole: 'step',
   numbers: true, base: false, posts: false, gap: 20,
   quality: 'std', split: 1, pins: true, groupMode: 'none', groups: 4,
   ribs: true, fit: 0.1, chamfer: 0.4, stepNumbers: false,
-  autoGap: true, standTabs: false,
+  autoGap: true, standTabs: false, standH: 100, pegHole: 8.4,
 };
 export const LIMITS = {
   d: [3, 40], count: [1, 600], Di: [40, 300], depth: [8, 150], thick: [2, 20],
-  pocket: [1, 18], wire: [1, 30], clearance: [0, 2], wall: [0.4, 10], bodyH: [1, 30], gap: [2, 300], groups: [2, 8], fit: [-0.2, 0.3], chamfer: [0, 1.5],
+  pocket: [1, 18], wire: [1, 30], clearance: [0, 2], wall: [0.4, 10], bodyH: [1, 30], gap: [2, 300], groups: [2, 8], fit: [-0.2, 0.3], standH: [60, 200], chamfer: [0, 1.5],
 };
 export const QUALITY = { light: [32, 128], std: [64, 256], fine: [128, 384], ultra: [256, 640] }; // [穴の分割数, 球の分割数]
 export const LAYOUTS = { rings: '同心円リング', fibonacci: 'らせん(フィボナッチ)', hex: '六角格子風', tinylev: 'TinyLev型(6・12・18個)' };
@@ -25,6 +25,8 @@ export function sanitize(input) {
     if (LIMITS[k]) {
       const n = Number(v);
       if (v !== '' && v != null && Number.isFinite(n)) p[k] = Math.min(LIMITS[k][1], Math.max(LIMITS[k][0], n));
+    } else if (k === 'pegHole') {
+      if (PEG_HOLES.includes(Number(v))) p[k] = Number(v);
     } else if (typeof DEFAULTS[k] === 'boolean') {
       if (typeof v === 'boolean') p[k] = v;
     } else if (k === 'layout' && LAYOUTS[v]) p[k] = v;
@@ -265,8 +267,8 @@ export function check(p, dirs, g = derive(p)) {
   if (p.standTabs) {
     if (Math.sqrt(g.Ro ** 2 - g.zRim ** 2) > STAND.maxRim) errors.push('ドームが大きすぎて土台に載りません(内径160 mmまで)。');
     const gap = tabSpec(p, g).clearance;
-    if (gap < 20) warnings.push(gap > 0 ? `土台の底まで約${gap.toFixed(0)} mmしかありません。配線が通るか確認してください。` : '土台の底にドームが当たります。深さを浅くしてください。');
-    if (gap <= 0) errors.push('土台の底にドームが当たります。');
+    if (gap > 0 && gap < 20) warnings.push(`土台の底まで約${gap.toFixed(0)} mmしかありません。配線が通るか確認してください。`);
+    if (gap <= 0) errors.push('土台の底にドームが当たります。土台を高くするか、深さを浅くしてください。');
     if (p.base) warnings.push('台座と土台用の突起は、両方は使いません。土台を使うときは台座を外してください。');
   }
   if (p.split > 1) warnings.push(p.layout === 'rings' ? '分割の面を避けるため、底の中央の穴を置かない配置にしています。' : '分割の面を避けるため、切る面の近くには穴を置いていません。');

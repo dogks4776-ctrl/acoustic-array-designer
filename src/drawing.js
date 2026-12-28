@@ -67,7 +67,7 @@ function scaleBar(page, k) {
   page.text('印刷は「実際のサイズ(100%)」で。上の線を定規で測ると縮尺を確認できます。', 12, 289, { size: 2.8, color: '#555' });
 }
 
-export function drawPages(M, p, dirs, info) {
+export function drawPages(M, p, dirs, info, tips = []) {
   const g = derive(p), N = dirs.length;
   const { solid } = buildArray(M, p, dirs, { seg: 48, sphereSeg: 128, numbers: false });
   const group = groupOf(p, dirs);
@@ -198,7 +198,7 @@ export function drawPages(M, p, dirs, info) {
       ['球の中心から発音面まで', faceDistance(p, g) === null ? '決まらない(貫通穴)' : `${faceDistance(p, g).toFixed(3)} mm`], ['最小壁厚(指定)', `${p.wall} mm`], ['配置方式', LAYOUTS[p.layout]], ['穴数', `${N} 個`],
       ['分割', p.split === 1 ? 'しない' : `${p.split}分割(ピン ${p.pins ? 'あり' : 'なし'})`],
       ['台座 / 対向用の耳', `${p.base ? 'あり' : 'なし'} / ${p.posts ? `あり(支柱 ${p.gap} mm)` : 'なし'}`], ['色分け', GROUP_MODES[p.groupMode]],
-      ['土台にはめる突起', p.standTabs ? 'あり(4か所・穴径8.4 mm)' : 'なし'], ['間隔の自動調整', p.autoGap ? 'オン' : 'オフ'],
+      ['土台にはめる突起', p.standTabs ? `あり(穴径${p.pegHole} mm・土台の高さ${p.standH} mm)` : 'なし'], ['間隔の自動調整', p.autoGap ? 'オン' : 'オフ'],
       ...info,
     ];
     rows.forEach(([a, b], i) => {
@@ -209,6 +209,18 @@ export function drawPages(M, p, dirs, info) {
     });
     if (group) legend(page, group, 46 + rows.length * 9);
     page.text('この図面は形状の確認用です。印刷後の寸法は、プリンターと材料で変わります。', 12, 289, { size: 2.8, color: '#555' });
+    pages.push(page);
+  }
+
+  if (tips.length) {
+    const page = newPage('印刷の向き', stamp);
+    let y = 38;
+    for (const tip of tips) {
+      // 1行48文字で折り返す
+      for (const line of tip.match(/.{1,48}/g)) { page.text(line, 14, y, { size: 3.6 }); y += 7; }
+      y += 4;
+    }
+    page.text('サポートの要否は見込みです。スライサーの表示で確認してください。', 12, 289, { size: 2.8, color: '#555' });
     pages.push(page);
   }
 
@@ -258,9 +270,9 @@ export function drawPages(M, p, dirs, info) {
   }
 }
 
-export async function drawingPDF(M, p, dirs, info) {
+export async function drawingPDF(M, p, dirs, info, tips = []) {
   const pages = [];
-  for (const c of drawPages(M, p, dirs, info)) {
+  for (const c of drawPages(M, p, dirs, info, tips)) {
     const blob = await new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('図面の画像を作れません'))), 'image/jpeg', 0.92));
     pages.push({ jpeg: new Uint8Array(await blob.arrayBuffer()), w: c.width, h: c.height });
     c.width = c.height = 0; // iPadのメモリを空ける

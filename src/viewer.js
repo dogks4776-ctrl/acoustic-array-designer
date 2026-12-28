@@ -22,7 +22,9 @@ export function createViewer(canvas) {
   const dims = new THREE.Group(); // 寸法線
   const groups = new THREE.Group(); // 色分けの円板
   const hl = new THREE.Group(); // 選んでいる項目の強調
-  scene.add(mesh, marks, parts, extra, dims, groups, hl);
+  const stand = new THREE.Mesh(new THREE.BufferGeometry(), material.clone()); // 土台の表示
+  stand.material.color.set(0xd98b3a); stand.visible = false;
+  scene.add(mesh, marks, parts, extra, dims, groups, hl, stand);
   const ghost = material.clone(); ghost.color.set(0xb9a48f);
   const postMat = material.clone(); postMat.color.set(0x6d7480);
   const toGeometry = (solid) => {
@@ -78,6 +80,13 @@ export function createViewer(canvas) {
       mesh.visible = true;
       mesh.geometry.dispose();
       mesh.geometry = toGeometry(solid);
+      render();
+    },
+    // solid を渡したときだけ形を作り直す。z が null なら隠す
+    setStand(solid, z, turn) {
+      if (solid) { stand.geometry.dispose(); stand.geometry = toGeometry(solid); }
+      stand.visible = z !== null;
+      if (z !== null) { stand.position.z = z; stand.rotation.z = turn; }
       render();
     },
     // 分割した部品を少し離して表示する

@@ -63,7 +63,7 @@ export function buildStepShape(p, dirs) {
     for (const az of t.azimuths) {
       const tab = r.makeBox([t.r0, -t.width / 2, t.zb], [STAND.pegR, t.width / 2, g.zRim])
         .fuse(cyl(t.width / 2, t.zb, g.zRim, STAND.pegR, 0))
-        .cut(cyl(STAND.hole / 2, t.zb - 1, g.zRim + 1, STAND.pegR, 0))
+        .cut(cyl(t.hole / 2, t.zb - 1, g.zRim + 1, STAND.pegR, 0))
         .rotate(az, [0, 0, 0], [0, 0, 1])
         .cut(r.makeSphere(g.Ri));
       body = body.fuse(tab);

@@ -1,6 +1,6 @@
 // manifold による立体生成(プレビューとSTL)
 import { derive } from './layout.js';
-import { sphereHole, holeShape, baseSpec, lugSpec, tabSpec, STAND, NUM, RIB } from './spec.js';
+import { sphereHole, holeShape, baseSpec, lugSpec, tabSpec, STAND, PEG_HOLES, NUM, RIB } from './spec.js';
 
 const DEG = 180 / Math.PI;
 
@@ -170,7 +170,7 @@ export function buildArray(M, p, dirs, { seg = 24, sphereSeg = 96, numbers = fal
     for (const az of t.azimuths) {
       const bar = kit.box(STAND.pegR - t.r0, t.width, t.h, [(t.r0 + STAND.pegR) / 2, 0, t.zb + t.h / 2]);
       const end = kit.keep(bar.add(kit.cyl(t.width / 2, t.zb, g.zRim, 64, STAND.pegR, 0)));
-      const bored = kit.keep(end.subtract(kit.cyl(STAND.hole / 2, t.zb - 1, g.zRim + 1, 64, STAND.pegR, 0)));
+      const bored = kit.keep(end.subtract(kit.cyl(t.hole / 2, t.zb - 1, g.zRim + 1, 64, STAND.pegR, 0)));
       body = kit.keep(body.add(kit.keep(kit.keep(bored.rotate([0, 0, az])).subtract(inner))));
     }
   }
@@ -234,19 +234,41 @@ export function buildPosts(M, p, seg = 64) {
 }
 
 // 使い回す土台: 底が平らなU字を十字に組み、4本の腕の上に円柱を立てる
-export function buildStand(M, seg = 96) {
+// 土台の円柱(先を面取り)
+const pegOf = (M, kit, seg) => {
+  const r = STAND.pegD / 2, h = STAND.pegH;
+  return kit.keep(M.Manifold.revolve([[[0, 0], [r, 0], [r, h - 1.5], [r - 1.2, h], [0, h]]], seg));
+};
+
+// 土台のはまり具合の試験片: 円柱2本の板と、直径違いの穴が並ぶ板
+export function buildStandCoupon(M, seg = 96) {
+  const kit = makeKit(M);
+  let pegs = kit.box(40, 16, 4, [0, 0, 2]);
+  const peg = pegOf(M, kit, seg);
+  for (const x of [-10, 10]) pegs = kit.keep(pegs.add(kit.keep(peg.translate([x, 0, 4]))));
+  const pitch = 17, W = pitch * PEG_HOLES.length + 2, H = 6;
+  let bar = kit.box(W, 18, H, [0, 0, H / 2]);
+  PEG_HOLES.forEach((d, i) => {
+    const x = (i - (PEG_HOLES.length - 1) / 2) * pitch;
+    bar = kit.keep(bar.subtract(kit.cyl(d / 2, -1, H + 1, seg, 0, 0).translate([x, 2.5, 0])));
+    for (const [cx, cy, w, h] of textStrokes(d.toFixed(1))) bar = kit.keep(bar.subtract(kit.box(w, h, NUM.depth * 2, [x + cx, -5 + cy, H])));
+  });
+  const all = kit.keep(M.Manifold.union([kit.keep(pegs.translate([0, -15, 0])), kit.keep(bar.translate([0, 6, 0]))]));
+  kit.free(all);
+  return all;
+}
+
+export function buildStand(M, height = 100, seg = 96) {
   const kit = makeKit(M), S = STAND, end = S.pegR + S.arm / 2;
   const parts = [kit.box(2 * end, S.arm, S.base, [0, 0, S.base / 2]), kit.box(S.arm, 2 * end, S.base, [0, 0, S.base / 2])];
   for (const az of [0, 90, 180, 270]) {
     const turn = (m) => kit.keep(m.rotate([0, 0, az]));
-    parts.push(turn(kit.box(S.arm, S.arm, S.height, [S.pegR, 0, S.height / 2])));
+    parts.push(turn(kit.box(S.arm, S.arm, height, [S.pegR, 0, height / 2])));
     // 根元の三角の当て板
     const x = S.pegR - S.arm / 2;
     const tri = kit.keep(M.Manifold.extrude([[[x - S.gusset, S.base - 0.1], [x + 0.1, S.base - 0.1], [x + 0.1, S.base + S.gusset]]], S.arm));
     parts.push(turn(kit.keep(tri.transform([1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, S.arm / 2, 0, 1]))));
-    const r = S.pegD / 2;
-    const peg = kit.keep(M.Manifold.revolve([[[0, 0], [r, 0], [r, S.pegH - 1.5], [r - 1.2, S.pegH], [0, S.pegH]]], seg));
-    parts.push(turn(kit.keep(peg.translate([S.pegR, 0, S.height]))));
+    parts.push(turn(kit.keep(pegOf(M, kit, seg).translate([S.pegR, 0, height]))));
   }
   const all = kit.keep(M.Manifold.union(parts));
   kit.free(all);

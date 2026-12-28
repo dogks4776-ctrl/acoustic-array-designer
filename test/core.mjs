@@ -4,7 +4,7 @@ import Module from 'manifold-3d';
 import init from 'replicad-opencascadejs';
 import * as r from 'replicad';
 import { DEFAULTS, derive, place, check, maxCount, minAngle, sanitize } from '../src/layout.js';
-import { buildArray, buildCoupon, buildStand, buildPosts, toSTL, labelSpots } from '../src/geometry.js';
+import { buildArray, buildCoupon, buildStand, buildStandCoupon, buildPosts, toSTL, labelSpots } from '../src/geometry.js';
 import { planSplit, pinSpots, splitSolid, buildPins, PIN } from '../src/split.js';
 import { baseSpec, chamferOf, faceDistance, RIB, STAND, tabSpec } from '../src/spec.js';
 import { zip } from '../src/zip.js';
@@ -204,19 +204,36 @@ for (const over of [{ split: 2 }, { split: 4, stepNumbers: true, count: 30 }, { 
   assert.ok(check(tiny, dirs).ok, 'tinylev ok');
   const stand = buildStand(M), bb = stand.boundingBox();
   assert.equal(stand.decompose().length, 1);
-  assert.ok(Math.abs(bb.max[0] - bb.min[0] - 2 * (STAND.pegR + STAND.arm / 2)) < 0.01 && Math.abs(bb.max[2] - STAND.height - STAND.pegH) < 0.01);
+  assert.ok(Math.abs(bb.max[0] - bb.min[0] - 2 * (STAND.pegR + STAND.arm / 2)) < 0.01 && Math.abs(bb.max[2] - 100 - STAND.pegH) < 0.01);
   for (const [Di, split] of [[50, 1], [80, 4], [120, 2], [160, 1], [160, 4]]) {
     const p = sanitize({ Di, depth: Di / 2, split, count: 20, standTabs: true, posts: true }), g = derive(p), list = place(p);
     assert.ok(check(p, list).ok, `stand check ${Di}`);
     const { solid } = buildArray(M, p, list, { seg: 32, sphereSeg: 128 }), t = tabSpec(p, g);
     assert.equal(solid.decompose().length, 1);
     // 土台に載せた位置で、重なりがないこと(円柱と穴の位置が合っていること)
-    const put = solid.rotate([0, 0, -t.azimuths[0]]).translate([0, 0, STAND.height + t.h - g.zRim]);
+    const put = solid.rotate([0, 0, -t.azimuths[0]]).translate([0, 0, p.standH + t.h - g.zRim]);
     assert.ok(put.intersect(stand).volume() < 0.01, `stand overlap ${Di}`);
     assert.ok(solid.volume() > buildArray(M, { ...p, standTabs: false }, list, { seg: 32, sphereSeg: 128 }).solid.volume());
     const shape = buildStepShape(p, list);
     assert.ok(Math.abs(r.measureVolume(shape) - solid.volume()) / solid.volume() < 0.004, `stand step ${Di}`);
   }
   assert.ok(!check(sanitize({ Di: 200, depth: 60, standTabs: true }), []).ok);
+  // 高さと穴の直径を変えた場合
+  for (const [standH, pegHole] of [[60, 8.2], [200, 8.8]]) {
+    const p = sanitize({ standH, pegHole, standTabs: true }), g = derive(p), t = tabSpec(p, g);
+    assert.equal(t.hole, pegHole);
+    const { solid } = buildArray(M, p, place(p), { seg: 32, sphereSeg: 128 });
+    const put = solid.rotate([0, 0, -t.azimuths[0]]).translate([0, 0, standH + t.h - g.zRim]);
+    const overlap = put.intersect(buildStand(M, standH)).volume();
+    // 低い土台(60 mm)はドームが底の板に当たるので、警告かエラーになる
+    if (t.clearance > 0) assert.ok(overlap < 0.01, `stand overlap h${standH}`);
+    else assert.ok(!check(p, place(p)).ok, 'low stand must be rejected');
+  }
+  assert.equal(sanitize({ pegHole: 7 }).pegHole, 8.4);
+  const coupon = buildStandCoupon(M), c = coupon.boundingBox();
+  assert.equal(coupon.decompose().length, 2);
+  assert.ok(c.max[0] - c.min[0] < 80 && Math.abs(c.min[2]) < 0.01);
+  const turned = buildStand(M).rotate([0, 0, 45]).boundingBox();
+  console.log('stand footprint turned', (turned.max[0] - turned.min[0]).toFixed(1));
 }
 console.log('ALL OK');

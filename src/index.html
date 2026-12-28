@@ -42,6 +42,11 @@
       <label class="postOnly">支柱の長さ <span><input name="gap" type="number" step="1" inputmode="decimal">mm</span></label>
       <p class="hint postOnly" id="gapHint"></p>
       <button type="button" id="postsBtn" class="postOnly wide">支柱4本STL</button>
+      <h2>土台</h2>
+      <label>土台の高さ <span><input name="standH" type="number" step="5" inputmode="numeric">mm</span></label>
+      <label>突起の穴の直径 <span><select name="pegHole"><option value="8.2">8.2 mm</option><option value="8.4">8.4 mm</option><option value="8.6">8.6 mm</option><option value="8.8">8.8 mm</option></select></span></label>
+      <button type="button" id="standCoupon" class="wide">土台試験片STL</button>
+      <p class="hint">土台全体を印刷する前に、試験片ではまり具合を確かめてください。</p>
       <h2>穴の並びと形</h2>
       <label class="stepOnly">スピーカー高さ <span><input name="bodyH" type="number" step="0.1" inputmode="decimal">mm</span></label>
       <label>クリアランス <span><input name="clearance" type="number" step="0.05" inputmode="decimal">mm</span></label>
@@ -78,6 +83,7 @@
     <div id="section">
       <button id="side" type="button">正面</button><button id="top" type="button">真上</button><button id="iso" type="button">斜め</button>
       <label class="chk"><input id="dims" type="checkbox">寸法線</label>
+      <label class="chk" id="standViewLabel" hidden><input id="standView" type="checkbox" autocomplete="off">土台</label>
       <label class="chk"><input id="assembly" type="checkbox">2枚の組立</label>
       <label class="chk"><input id="cut" type="checkbox">断面</label>
       <input id="cutPos" type="range" min="-100" max="100" value="0" aria-label="断面の位置">
@@ -101,6 +107,8 @@
       <dt>造形サイズ</dt><dd id="bed"></dd>
     </dl>
     <p class="hint">重さは中まで詰めて印刷した場合です。</p>
+    <h2>印刷の向き</h2>
+    <ul id="tips" class="hint"></ul>
     <h2>設定の比較</h2>
     <div class="row"><input id="slotName" type="text" maxlength="20" placeholder="名前" aria-label="設定の名前"><button id="slotSave" type="button">追加</button></div>
     <ul id="slots"></ul>
