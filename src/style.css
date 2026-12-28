@@ -26,6 +26,9 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:330px 1fr 250px;grid
 #form span{display:flex;align-items:center;gap:6px;color:var(--sub)}
 input[type=number],select,input[type=text]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-height:44px}
 input[type=number]{width:92px;text-align:right}
+#form .count{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:6px 0;min-height:44px}
+.count input[type=number]{width:72px}
+.count .stepper{width:44px;min-height:44px;padding:0;font-size:22px;touch-action:manipulation}
 select{max-width:220px}
 select[name=layout]{width:210px;padding-left:4px;padding-right:0}
 input[type=checkbox]{width:22px;height:22px;flex:none}

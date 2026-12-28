@@ -21,20 +21,18 @@
   <form id="form" autocomplete="off">
     <p id="help" aria-live="polite">欄を選ぶと、ここに説明が出て、3D上の場所が黄色になります。</p>
     <div class="panel">
-      <label>穴数 <span><input name="count" type="number" step="1" inputmode="numeric">個</span></label>
-      <label>半球の内径 <span><input name="Di" type="number" step="1" inputmode="decimal">mm</span></label>
-      <label>ドームの深さ <span><input name="depth" type="number" step="1" inputmode="decimal">mm</span></label>
-      <label>スピーカー直径 <span><input name="d" type="number" step="0.1" inputmode="decimal">mm</span></label>
+      <div class="count"><span id="countLabel">穴数</span> <span><button type="button" class="stepper" data-step="-1" aria-label="穴を1個減らす">−</button><input name="count" type="number" step="1" inputmode="numeric" aria-labelledby="countLabel"><button type="button" class="stepper" data-step="1" aria-label="穴を1個増やす">＋</button>個</span></div>
       <label>配置方式 <span><select name="layout"><option value="rings">同心円リング(おすすめ)</option><option value="fibonacci">らせん</option><option value="hex">六角格子風</option><option value="tinylev">TinyLev型(6・12・18個)</option></select></span></label>
-      <label>分割 <span><select name="split"><option value="1">分割しない</option><option value="2">2分割</option><option value="4">4分割</option></select></span></label>
-      <label class="chk"><input name="standTabs" type="checkbox">土台にはめる突起を付ける</label>
       <button type="button" id="stl" class="primary wide">STL出力</button>
-      <button type="button" id="couponBtn" class="wide">はめ合い試験片STL</button>
-      <button type="button" id="standBtn" class="wide">土台STL</button>
-      <button type="button" id="pdf" class="primary wide">図面PDF</button>
       <button type="button" id="more" class="wide" aria-expanded="false" aria-controls="detail">詳細設定 ▼</button>
     </div>
     <div class="panel" id="detail" hidden>
+      <h2>大きさと分割</h2>
+      <label>半球の内径 <span><input name="Di" type="number" step="1" inputmode="decimal">mm</span></label>
+      <label>ドームの深さ <span><input name="depth" type="number" step="1" inputmode="decimal">mm</span></label>
+      <label>スピーカー直径 <span><input name="d" type="number" step="0.1" inputmode="decimal">mm</span></label>
+      <label>分割 <span><select name="split"><option value="1">分割しない</option><option value="2">2分割</option><option value="4">4分割</option></select></span></label>
+      <label class="chk"><input name="standTabs" type="checkbox">土台にはめる突起を付ける</label>
       <h2>ドームと台</h2>
       <label>厚さ <span><input name="thick" type="number" step="0.5" inputmode="decimal">mm</span></label>
       <label class="chk"><input name="base" type="checkbox">台座を付ける</label>
@@ -68,6 +66,9 @@
       <label class="groupOnly">グループ数 <span><input name="groups" type="number" step="1" min="2" max="8" inputmode="numeric">組</span></label>
       <ul id="legend" class="groupOnly"></ul>
       <h2>ほかの出力</h2>
+      <button type="button" id="couponBtn" class="wide">はめ合い試験片STL</button>
+      <button type="button" id="standBtn" class="wide">土台STL</button>
+      <button type="button" id="pdf" class="wide">図面PDF</button>
       <label>STLの細かさ <span><select name="quality"><option value="light">軽い</option><option value="std">標準</option><option value="fine">細かい</option><option value="ultra">最高(大きいファイル)</option></select></span></label>
       <button type="button" id="step" class="primary wide">STEP出力</button>
       <label class="chk numOnly"><input name="stepNumbers" type="checkbox">STEPにも穴番号を彫る</label>

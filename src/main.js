@@ -43,6 +43,7 @@ function toggles() {
   for (const e of document.querySelectorAll('.ribOnly')) e.hidden = !p.ribs;
   for (const e of document.querySelectorAll('.numOnly')) e.hidden = !p.numbers;
   form.elements.namedItem('count').disabled = p.layout === 'tinylev';
+  for (const b of document.querySelectorAll('.stepper')) b.disabled = p.layout === 'tinylev';
   markDetail();
 }
 
@@ -401,6 +402,14 @@ async function main() {
   // 入力を終えたら、範囲外の値を実際に使う値へ戻す
   form.addEventListener('change', () => { clearTimeout(timer); const next = read(); apply(next, ['Di', 'depth', 'standTabs', 'standH'].some((k) => next[k] !== JSON.parse(last)[k])); });
   form.addEventListener('submit', (e) => e.preventDefault());
+  // 穴数の − ＋ ボタン(入力して確定したときと同じ扱いにする)
+  for (const b of document.querySelectorAll('.stepper')) {
+    b.addEventListener('click', () => {
+      const el = form.elements.namedItem('count');
+      el.value = Math.max(1, Math.round(Number(el.value) || 0) + Number(b.dataset.step));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
   $('cut').addEventListener('change', () => { section(); if ($('cut').checked) frame('side'); });
   $('cutPos').addEventListener('input', section);
   $('dims').addEventListener('change', section);
