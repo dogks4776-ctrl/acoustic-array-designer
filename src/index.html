@@ -10,6 +10,7 @@
 <header>
   <h1>Acoustic Array Designer</h1>
   <div class="actions">
+    <button type="button" id="logBtn" aria-expanded="false" aria-controls="log">記録</button>
     <button type="button" id="undo" disabled>元に戻す</button>
     <button type="button" id="theme" aria-label="明るい画面と暗い画面を切り替える">暗くする</button>
     <button type="button" id="viewBtn" aria-expanded="false" aria-controls="section">表示</button>
@@ -132,6 +133,25 @@
     <h2>設定の比較</h2>
     <div class="row"><input id="slotName" type="text" maxlength="20" placeholder="名前" aria-label="設定の名前"><button id="slotSave" type="button">追加</button></div>
     <ul id="slots"></ul>
+  </aside>
+  <aside id="log" class="drawer right" hidden>
+    <div class="drawerHead"><strong>実験記録</strong><button type="button" data-close="log">閉じる</button></div>
+    <p id="logNow"></p>
+    <div class="seg results" role="group" aria-label="結果">
+      <button type="button" data-result="ok" aria-pressed="false">浮いた</button>
+      <button type="button" data-result="unstable" aria-pressed="false">不安定</button>
+      <button type="button" data-result="no" aria-pressed="false">浮かない</button>
+    </div>
+    <div class="row"><input id="logMemo" type="text" maxlength="200" placeholder="メモ(電圧や浮かせた物など)" aria-label="メモ"></div>
+    <button type="button" id="logAdd" class="primary wide" disabled>記録する</button>
+    <p id="logSay" role="status"></p>
+    <p class="hint">記録はこの端末のブラウザの中だけに残ります。消えることがあるので、実験のあとはCSVで保存してください。</p>
+    <button type="button" id="logSave" class="wide">CSV保存</button>
+    <label class="btn wide">CSV読込<input id="logLoad" type="file" accept=".csv,text/csv" hidden></label>
+    <h2>成功した割合</h2>
+    <ul id="logSum"></ul>
+    <h2>記録の一覧</h2>
+    <ul id="logList"></ul>
   </aside>
 </main>
 <script type="module">/*JS*/</script>

@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { toCSV, fromCSV, merge, summary } from '../src/records.js';
+const r = (id, extra) => ({ id, time: '2026-12-28 21:00:00', count: 60, layout: 'rings', Di: 120, depth: 60, d: 9.9, thick: 7, result: 'ok', memo: '', ...extra });
+const list = [r('r1', { memo: 'a,b "c"\n2行目' }), r('r2', { result: 'no', memo: '=1+1' }), r('r3', { result: 'unstable', memo: "'引用", Di: 140 }), r('r4', { count: 36, layout: 'tinylev' })];
+const csv = toCSV(list);
+assert.ok(csv.startsWith('\ufeff記録ID,'));
+assert.ok(csv.includes(",'=1+1\r\n"), '式は文字にする');
+assert.deepEqual(fromCSV(csv), { list, bad: 0 });
+assert.equal(fromCSV(csv + 'r9,x,abc,リング,1,1,1,1,浮いた,\r\n').bad, 1);
+assert.throws(() => fromCSV('a,b\r\n1,2'), /記録のCSVではありません/);
+assert.throws(() => fromCSV(''), /記録のCSVではありません/);
+assert.equal(merge(list, fromCSV(csv).list).length, 4, '二重に入れない');
+assert.deepEqual(summary(list).map((g) => [g.count, g.total, g.ok, g.unstable, g.mixed]), [[36, 1, 1, 0, false], [60, 3, 1, 1, true]]);
+console.log('records OK');

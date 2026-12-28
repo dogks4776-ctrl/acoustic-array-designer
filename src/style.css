@@ -44,6 +44,15 @@ main{flex:1;min-height:0;position:relative;overflow:hidden;--barh:130px}
 #menu{display:flex;flex-direction:column;gap:6px;width:220px}
 #section{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
 #cutPos{flex:1;min-width:120px}
+.seg.results{grid-template-columns:repeat(3,minmax(0,1fr));margin:6px 0}
+.seg.results button[aria-pressed=true]{color:var(--accent)}
+#log .wide{width:100%}
+#logNow{margin:4px 0;font-weight:700}
+#logSay{margin:6px 0;font-weight:600;color:var(--ok)}#logSay.ng{color:var(--bad)}#logSay:empty{display:none}
+#logSum,#logList{list-style:none;margin:6px 0;padding:0;font-size:14px}
+#logSum li,#logList li{border-bottom:1px solid var(--line);padding:6px 0;overflow-wrap:anywhere}
+#logSum b,#logSum span,#logList b,#logList span{display:block}
+#logList button{padding:2px 14px;margin-top:4px}
 /* 広い画面では、引き出しの分だけ3Dを寄せる */
 @media (min-width:740px){
   main.openLeft #canvasWrap{left:340px}main.openRight #canvasWrap{right:340px}

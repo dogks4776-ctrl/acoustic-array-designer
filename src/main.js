@@ -9,6 +9,7 @@ import { zip } from './zip.js';
 import { createViewer } from './viewer.js';
 import { groupOf, GROUP_COLORS, groupName } from './groups.js';
 import { drawingPDF } from './drawing.js';
+import { RESULTS, LAYOUTS, clean, toCSV, fromCSV, merge, summary } from './records.js';
 import { HELP, highlightOf } from './help.js';
 
 const WASM_URL = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist/replicad_single.wasm';
@@ -64,15 +65,21 @@ function setButtons() {
   $('pdf').disabled = !state.result.ok || busy;
 }
 
-// 左右の引き出し。狭い画面では片方だけ開く
+// 左右の引き出し。右側は「くわしい情報」と「実験記録」のどちらか。狭い画面では左右も片方だけ開く
 function setDrawer(id, open) {
   $(id).hidden = !open;
-  if (open && innerWidth < 900) $(id === 'detail' ? 'report' : 'detail').hidden = true;
-  const left = !$('detail').hidden, right = !$('report').hidden;
+  if (open) {
+    for (const other of ['detail', 'report', 'log']) {
+      if (other !== id && (innerWidth < 900 || (id !== 'detail' && other !== 'detail'))) $(other).hidden = true;
+    }
+  }
+  const left = !$('detail').hidden;
   document.querySelector('main').classList.toggle('openLeft', left);
-  document.querySelector('main').classList.toggle('openRight', right);
+  document.querySelector('main').classList.toggle('openRight', !$('report').hidden || !$('log').hidden);
   $('more').setAttribute('aria-expanded', String(left));
-  $('status').setAttribute('aria-expanded', String(right));
+  $('status').setAttribute('aria-expanded', String(!$('report').hidden));
+  $('logBtn').setAttribute('aria-expanded', String(!$('log').hidden));
+  markDetail();
   if (!left && focused) explain('');
 }
 // 右上の「表示」「メニュー」
@@ -86,7 +93,6 @@ function setPop(id) {
 // 詳細設定の開閉(次に開いたときも覚えておく)
 function showDetail(open) {
   setDrawer('detail', open);
-  markDetail();
   try { localStorage.setItem(`${KEY}:more`, open ? '1' : ''); } catch { /* 保存できない環境では無視 */ }
 }
 // 隠れている設定が初期値と違うときは、ボタンに出して気づけるようにする
@@ -296,6 +302,7 @@ function update(reframe = false) {
       notes.push('プレビューを作れません。寸法を見直してください。');
     }
   }
+  logNow();
   say(result.ok ? '干渉なし' : '要修正', result.ok ? 'ok' : 'ng');
   $('messages').replaceChildren(...[...result.errors.map((t) => ['err', t]), ...[...result.warnings, ...notes].map((t) => ['', t])]
     .map(([c, t]) => Object.assign(document.createElement('li'), { className: c, textContent: t })));
@@ -314,7 +321,7 @@ function intro() {
     fine(); // 途中で止まらないように、先に細かい形を作る
     frame('iso');
     const bb = preview.boundingBox();
-    viewer.grow(bb.min[2], bb.max[2], state.g.Ro, 2200);
+    viewer.grow(bb.min[2], bb.max[2], state.g.Ro, 4000);
   }, 120);
 }
 
@@ -405,6 +412,82 @@ function loadSlots() {
   renderSlots();
 }
 
+// 実験記録
+const LOG = `${KEY}:records`;
+let records = [], picked = '';
+function logNow() {
+  $('logNow').textContent = `今の設定: 穴数 ${state.dirs.length}個 / ${LAYOUTS[p.layout]} / 内径 ${p.Di} mm`;
+}
+function logSay(text, cls = '') { $('logSay').textContent = text; $('logSay').className = cls; }
+function keepRecords(done) {
+  try { localStorage.setItem(LOG, JSON.stringify(records)); logSay(done); }
+  catch { logSay('この端末に保存できません。閉じる前にCSVで保存してください。', 'ng'); }
+  renderLog();
+}
+function loadRecords() {
+  try {
+    const data = JSON.parse(localStorage.getItem(LOG));
+    if (Array.isArray(data)) records = data.map(clean).filter(Boolean);
+  } catch { records = []; }
+  renderLog();
+}
+function renderLog() {
+  const el = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+  const none = () => el('li', 'まだ記録がありません。');
+  const sum = summary(records).map((g) => {
+    const li = document.createElement('li');
+    li.append(el('b', `${g.count}個(${LAYOUTS[g.layout]})`), el('span', `${g.total}回中${g.ok}回浮いた${g.unstable ? `(不安定 ${g.unstable}回)` : ''}`));
+    if (g.mixed) li.append(el('span', '※寸法の違う記録が混ざっています。'));
+    return li;
+  });
+  const list = records.map((r) => {
+    const li = document.createElement('li');
+    li.append(el('b', `${RESULTS[r.result]} — ${r.count}個(${LAYOUTS[r.layout]})`),
+      el('span', `${r.time.slice(0, 16)} / 内径${r.Di}・深さ${r.depth}`));
+    if (r.memo) li.append(el('span', r.memo));
+    // 押し間違いを防ぐため、2回押して削除する
+    const del = el('button', '削除'); del.type = 'button';
+    del.addEventListener('click', () => {
+      if (del.dataset.sure) { records = records.filter((x) => x.id !== r.id); keepRecords('削除しました'); }
+      else { del.dataset.sure = '1'; del.textContent = 'もう一度押すと削除'; setTimeout(() => { delete del.dataset.sure; del.textContent = '削除'; }, 4000); }
+    });
+    li.append(del);
+    return li;
+  });
+  $('logSum').replaceChildren(...(sum.length ? sum : [none()]));
+  $('logList').replaceChildren(...(list.length ? list : [none()]));
+  $('logSave').disabled = !records.length;
+}
+function pick(result) {
+  picked = result;
+  for (const b of document.querySelectorAll('[data-result]')) b.setAttribute('aria-pressed', String(b.dataset.result === result));
+  $('logAdd').disabled = !result;
+}
+const two = (n) => String(n).padStart(2, '0');
+function stamp(t = new Date()) {
+  return `${t.getFullYear()}-${two(t.getMonth() + 1)}-${two(t.getDate())} ${two(t.getHours())}:${two(t.getMinutes())}:${two(t.getSeconds())}`;
+}
+function addRecord() {
+  const time = stamp();
+  records = merge(records, [{ id: `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, time,
+    count: state.dirs.length, layout: p.layout, Di: p.Di, depth: p.depth, d: p.d, thick: p.thick, result: picked, memo: $('logMemo').value.trim() }]);
+  $('logMemo').value = '';
+  pick('');
+  keepRecords('記録しました');
+}
+async function importRecords(file) {
+  try {
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer()); }
+    catch { throw new Error('文字の形式が違います。「CSV UTF-8」で保存してください'); }
+    const { list, bad } = fromCSV(text), before = records.length;
+    records = merge(records, list);
+    keepRecords(`${records.length - before}件を読み込みました${list.length - (records.length - before) ? `(登録済み ${list.length - (records.length - before)}件は除外)` : ''}${bad ? `。読めない行が${bad}件ありました` : ''}`);
+  } catch (e) {
+    logSay(`読み込めません: ${e.message}`, 'ng');
+  }
+}
+
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
   $('theme').textContent = theme === 'dark' ? '明るくする' : '暗くする';
@@ -458,8 +541,18 @@ async function main() {
   }
   $('status').addEventListener('click', () => setDrawer('report', $('report').hidden));
   for (const b of document.querySelectorAll('[data-close]')) {
-    b.addEventListener('click', () => (b.dataset.close === 'detail' ? showDetail(false) : setDrawer('report', false)));
+    b.addEventListener('click', () => (b.dataset.close === 'detail' ? showDetail(false) : setDrawer(b.dataset.close, false)));
   }
+  $('logBtn').addEventListener('click', () => { setPop(''); setDrawer('log', $('log').hidden); });
+  for (const b of document.querySelectorAll('[data-result]')) b.addEventListener('click', () => { pick(b.dataset.result); logSay(''); });
+  $('logAdd').addEventListener('click', addRecord);
+  $('logSave').addEventListener('click', () => logSay(`保存しました: ${save(toCSV(records), 'experiment-records.csv', 'text/csv;charset=utf-8')}`));
+  $('logLoad').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (file) await importRecords(file);
+    e.target.value = '';
+  });
+  loadRecords();
   $('viewBtn').addEventListener('click', () => setPop($('section').hidden ? 'section' : ''));
   $('menuBtn').addEventListener('click', () => setPop($('menu').hidden ? 'menu' : ''));
   $('view').addEventListener('pointerdown', () => setPop(''));
